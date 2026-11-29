@@ -1,0 +1,45 @@
+{
+  "name": "amphix-forge",
+  "productName": "AmphiX Forge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AmphiX Robotics Toolkit - desktop workbench for AmphiX robots.",
+  "license": "Apache-2.0",
+  "author": "AmpRobo",
+  "type": "module",
+  "main": "dist-electron/main/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && electron-builder",
+    "build:dir": "vite build && electron-builder --dir",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "pretest": "vite build --mode=test",
+    "test": "vitest run",
+    "test:e2e": "npm run pretest && playwright test"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@tailwindcss/vite": "^4.3.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.16",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.2",
+    "electron": "^42.1.0",
+    "electron-builder": "^26.8.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "tailwindcss": "^4.3.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.16",
+    "vite-plugin-electron": "^1.0.1",
+    "vite-plugin-electron-renderer": "^1.0.0",
+    "vitest": "^4.1.8"
+  }
+}

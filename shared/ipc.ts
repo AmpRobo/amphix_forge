@@ -1,0 +1,166 @@
+/**
+ * IPC contract shared by the main process, the preload script and the renderer.
+ *
+ * Every channel name and payload type lives here so that all three sides stay
+ * in sync. Add a new feature by:
+ *   1. declaring its channel(s) + payload types below,
+ *   2. handling it in `electron/main/ipc/*`,
+ *   3. exposing it through `electron/preload/index.ts` (the `AmphixApi` type
+ *      below is the single source of truth for what the renderer can call).
+ */
+
+export const IpcChannel = {
+  // request / response (renderer -> main, ipcRenderer.invoke)
+  AppGetInfo: 'app:get-info',
+  RobotList: 'robot:list',
+  RobotConnect: 'robot:connect',
+  RobotDisconnect: 'robot:disconnect',
+  RobotCommand: 'robot:command',
+  LogHistory: 'log:history',
+  UpdateCheck: 'update:check',
+  UpdateDownload: 'update:download',
+  UpdateCancel: 'update:cancel',
+  UpdateInstall: 'update:install',
+
+  // push events (main -> renderer, webContents.send)
+  RobotStatus: 'robot:status',
+  TelemetryFrame: 'telemetry:frame',
+  LogEntry: 'log:entry',
+  UpdateAvailable: 'update:available',
+  UpdateProgress: 'update:progress',
+  UpdateError: 'update:error',
+  UpdateDownloaded: 'update:downloaded',
+} as const
+
+export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel]
+
+// ---------------------------------------------------------------- app
+
+export interface AppInfo {
+  name: string
+  version: string
+  isPackaged: boolean
+  platform: string
+  arch: string
+  versions: {
+    electron: string
+    chrome: string
+    node: string
+    v8: string
+  }
+  userDataPath: string
+}
+
+// ---------------------------------------------------------------- robots
+
+export type RobotTransport = 'simulated' | 'serial' | 'tcp' | 'ros2'
+
+export interface RobotDescriptor {
+  id: string
+  name: string
+  model: string
+  transport: RobotTransport
+  address: string
+  jointNames: string[]
+  /** [min, max] in degrees per joint */
+  jointLimits: [number, number][]
+}
+
+export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error'
+
+export interface RobotStatus {
+  robotId: string
+  state: ConnectionState
+  message?: string
+}
+
+export interface TelemetryFrame {
+  robotId: string
+  /** ms since epoch */
+  timestamp: number
+  /** joint positions in degrees, same order as `RobotDescriptor.jointNames` */
+  joints: number[]
+  /** 0..100 */
+  battery: number
+  /** degrees Celsius */
+  temperature: number
+  mode: RobotMode
+}
+
+export type RobotMode = 'idle' | 'running' | 'homing' | 'estop'
+
+export type RobotCommand =
+  | { type: 'home' }
+  | { type: 'run' }
+  | { type: 'stop' }
+  | { type: 'estop' }
+
+export interface CommandResult {
+  ok: boolean
+  message?: string
+}
+
+// ---------------------------------------------------------------- logs
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+
+export interface LogEntry {
+  id: number
+  timestamp: number
+  level: LogLevel
+  source: string
+  message: string
+}
+
+// ---------------------------------------------------------------- updater
+
+export interface UpdateAvailability {
+  update: boolean
+  version: string
+  newVersion?: string
+}
+
+export interface UpdateProgress {
+  percent: number
+  bytesPerSecond?: number
+  transferred?: number
+  total?: number
+}
+
+export interface UpdateCheckResult {
+  ok: boolean
+  message?: string
+}
+
+// ---------------------------------------------------------------- bridge
+
+export type Unsubscribe = () => void
+
+/** The API exposed on `window.amphix` by the preload script. */
+export interface AmphixApi {
+  app: {
+    getInfo(): Promise<AppInfo>
+  }
+  robot: {
+    list(): Promise<RobotDescriptor[]>
+    connect(robotId: string): Promise<RobotStatus>
+    disconnect(robotId: string): Promise<RobotStatus>
+    command(robotId: string, command: RobotCommand): Promise<CommandResult>
+    onStatus(listener: (status: RobotStatus) => void): Unsubscribe
+    onTelemetry(listener: (frame: TelemetryFrame) => void): Unsubscribe
+  }
+  log: {
+    history(): Promise<LogEntry[]>
+    onEntry(listener: (entry: LogEntry) => void): Unsubscribe
+  }
+  updater: {
+    check(): Promise<UpdateCheckResult>
+    download(): Promise<void>
+    cancel(): Promise<void>
+    install(): Promise<void>
+    onAvailable(listener: (info: UpdateAvailability) => void): Unsubscribe
+    onProgress(listener: (progress: UpdateProgress) => void): Unsubscribe
+    onError(listener: (message: string) => void): Unsubscribe
+    onDownloaded(listener: () => void): Unsubscribe
+  }
+}
