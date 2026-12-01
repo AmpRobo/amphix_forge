@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron'
 import { IpcChannel, type AppInfo, type RobotCommand } from '../../shared/ipc'
 import { getLogHistory } from './logger'
+import { registerProvisionHandlers } from './provision'
 import { robotManager } from './robots/manager'
 
 /** Register every request/response handler. Called once at startup. */
@@ -28,4 +29,6 @@ export function registerIpcHandlers() {
   )
 
   ipcMain.handle(IpcChannel.LogHistory, () => getLogHistory())
+
+  registerProvisionHandlers()
 }

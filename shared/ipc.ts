@@ -17,6 +17,12 @@ export const IpcChannel = {
   RobotDisconnect: 'robot:disconnect',
   RobotCommand: 'robot:command',
   LogHistory: 'log:history',
+  ProvisionDefaultDir: 'provision:default-dir',
+  ProvisionChooseDir: 'provision:choose-dir',
+  ProvisionOpenDir: 'provision:open-dir',
+  ProvisionList: 'provision:list',
+  ProvisionRun: 'provision:run',
+  ProvisionStop: 'provision:stop',
   UpdateCheck: 'update:check',
   UpdateDownload: 'update:download',
   UpdateCancel: 'update:cancel',
@@ -26,6 +32,8 @@ export const IpcChannel = {
   RobotStatus: 'robot:status',
   TelemetryFrame: 'telemetry:frame',
   LogEntry: 'log:entry',
+  ProvisionOutput: 'provision:output',
+  ProvisionExit: 'provision:exit',
   UpdateAvailable: 'update:available',
   UpdateProgress: 'update:progress',
   UpdateError: 'update:error',
@@ -112,6 +120,43 @@ export interface LogEntry {
   message: string
 }
 
+// ---------------------------------------------------------------- provision
+
+/** A runnable `*.sh` file found directly inside the chosen provision folder. */
+export interface ProvisionScript {
+  name: string
+  path: string
+  size: number
+  /** ms since epoch */
+  modified: number
+}
+
+export interface ProvisionListResult {
+  ok: boolean
+  scripts: ProvisionScript[]
+  message?: string
+}
+
+export interface ProvisionRunResult {
+  ok: boolean
+  runId?: number
+  message?: string
+}
+
+export interface ProvisionOutput {
+  runId: number
+  stream: 'stdout' | 'stderr'
+  data: string
+}
+
+export interface ProvisionExit {
+  runId: number
+  code: number | null
+  signal: string | null
+  /** ms the script ran for */
+  durationMs: number
+}
+
 // ---------------------------------------------------------------- updater
 
 export interface UpdateAvailability {
@@ -152,6 +197,19 @@ export interface AmphixApi {
   log: {
     history(): Promise<LogEntry[]>
     onEntry(listener: (entry: LogEntry) => void): Unsubscribe
+  }
+  provision: {
+    /** `<userData>/provision`, created if missing. */
+    defaultDir(): Promise<string>
+    /** Native folder picker; resolves `undefined` when cancelled. */
+    chooseDir(current?: string): Promise<string | undefined>
+    openDir(dir: string): Promise<void>
+    list(dir: string): Promise<ProvisionListResult>
+    /** Run `<dir>/<name>` with bash. Only one script runs at a time. */
+    run(dir: string, name: string): Promise<ProvisionRunResult>
+    stop(runId: number): Promise<void>
+    onOutput(listener: (output: ProvisionOutput) => void): Unsubscribe
+    onExit(listener: (exit: ProvisionExit) => void): Unsubscribe
   }
   updater: {
     check(): Promise<UpdateCheckResult>

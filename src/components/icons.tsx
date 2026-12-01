@@ -42,6 +42,13 @@ export const LogsIcon = () => (
   </Icon>
 )
 
+export const ProvisionIcon = () => (
+  <Icon>
+    <rect x='3' y='4' width='18' height='16' rx='2' />
+    <path d='M7 9l3 3-3 3M12 15h5' />
+  </Icon>
+)
+
 export const SettingsIcon = () => (
   <Icon>
     <circle cx='12' cy='12' r='3' />

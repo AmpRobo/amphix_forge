@@ -64,6 +64,7 @@ amphix_forge/
 │   │   ├── index.ts          App lifecycle, window creation
 │   │   ├── ipc.ts            ipcMain request/response handlers
 │   │   ├── logger.ts         Ring-buffer logger, streamed to the UI
+│   │   ├── provision.ts      Lists and runs *.sh scripts from a chosen folder
 │   │   ├── update.ts         electron-updater wiring (GitHub releases)
 │   │   └── robots/
 │   │       ├── manager.ts    Robot registry, connection state, telemetry fan-out
@@ -76,7 +77,7 @@ amphix_forge/
 ├── src/                      Renderer (React)
 │   ├── App.tsx               Shell: sidebar, page switch, status bar
 │   ├── state/robots.tsx      Robot list / status / telemetry context
-│   ├── pages/                Dashboard, Robots, Logs, Settings
+│   ├── pages/                Dashboard, Robots, Logs, Provision, Settings
 │   └── components/           UI primitives, joint chart & table
 ├── test/                     Vitest unit tests + Playwright e2e
 ├── build/                    App icons for electron-builder

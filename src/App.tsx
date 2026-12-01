@@ -4,6 +4,7 @@ import { Sidebar, type PageId } from '@/components/Sidebar'
 import { StatusBar } from '@/components/StatusBar'
 import { Dashboard } from '@/pages/Dashboard'
 import { Logs } from '@/pages/Logs'
+import { Provision } from '@/pages/Provision'
 import { Robots } from '@/pages/Robots'
 import { Settings } from '@/pages/Settings'
 
@@ -23,6 +24,10 @@ export default function App() {
           {page === 'dashboard' && <Dashboard onOpenRobots={() => setPage('robots')} />}
           {page === 'robots' && <Robots onOpenDashboard={() => setPage('dashboard')} />}
           {page === 'logs' && <Logs />}
+          {/* Kept mounted so a running script's output survives page switches. */}
+          <div className={page === 'provision' ? 'h-full' : 'hidden'}>
+            <Provision />
+          </div>
           {page === 'settings' && <Settings info={info} />}
         </main>
       </div>

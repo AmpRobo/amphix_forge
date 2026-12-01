@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react'
 import { cx } from './ui'
-import { DashboardIcon, LogsIcon, RobotIcon, SettingsIcon } from './icons'
+import { DashboardIcon, LogsIcon, ProvisionIcon, RobotIcon, SettingsIcon } from './icons'
 
-export type PageId = 'dashboard' | 'robots' | 'logs' | 'settings'
+export type PageId = 'dashboard' | 'robots' | 'logs' | 'provision' | 'settings'
 
 const NAV: Array<{ id: PageId; label: string; icon: ReactNode }> = [
   { id: 'dashboard', label: 'Dashboard', icon: <DashboardIcon /> },
-  { id: 'robots', label: 'Robots', icon: <RobotIcon /> },
+  { id: 'robots', label: 'Vehicles', icon: <RobotIcon /> },
   { id: 'logs', label: 'Logs', icon: <LogsIcon /> },
+  { id: 'provision', label: 'Provision', icon: <ProvisionIcon /> },
   { id: 'settings', label: 'Settings', icon: <SettingsIcon /> },
 ]
 

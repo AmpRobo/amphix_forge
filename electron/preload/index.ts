@@ -27,6 +27,16 @@ const api: AmphixApi = {
     history: () => ipcRenderer.invoke(IpcChannel.LogHistory),
     onEntry: (listener) => subscribe(IpcChannel.LogEntry, listener),
   },
+  provision: {
+    defaultDir: () => ipcRenderer.invoke(IpcChannel.ProvisionDefaultDir),
+    chooseDir: (current) => ipcRenderer.invoke(IpcChannel.ProvisionChooseDir, current),
+    openDir: (dir) => ipcRenderer.invoke(IpcChannel.ProvisionOpenDir, dir),
+    list: (dir) => ipcRenderer.invoke(IpcChannel.ProvisionList, dir),
+    run: (dir, name) => ipcRenderer.invoke(IpcChannel.ProvisionRun, dir, name),
+    stop: (runId) => ipcRenderer.invoke(IpcChannel.ProvisionStop, runId),
+    onOutput: (listener) => subscribe(IpcChannel.ProvisionOutput, listener),
+    onExit: (listener) => subscribe(IpcChannel.ProvisionExit, listener),
+  },
   updater: {
     check: () => ipcRenderer.invoke(IpcChannel.UpdateCheck),
     download: () => ipcRenderer.invoke(IpcChannel.UpdateDownload),

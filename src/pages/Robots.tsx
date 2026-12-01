@@ -8,7 +8,7 @@ export function Robots({ onOpenDashboard }: { onOpenDashboard: () => void }) {
     <div className='flex flex-col gap-4'>
       <header className='flex items-center justify-between'>
         <div>
-          <h1 className='text-lg font-semibold'>Robots</h1>
+          <h1 className='text-lg font-semibold'>Vehicles</h1>
           <p className='text-sm text-ink-400'>Registered devices and their transport links.</p>
         </div>
         <Button disabled title='Coming soon: serial / TCP / ROS 2 discovery'>

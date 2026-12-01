@@ -4,6 +4,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { registerIpcHandlers } from './ipc'
 import { createLogger } from './logger'
+import { stopActiveProvisionRun } from './provision'
 import { robotManager } from './robots/manager'
 import { setupUpdater } from './update'
 
@@ -93,6 +94,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   void robotManager.disconnectAll()
+  stopActiveProvisionRun()
 })
 
 app.on('second-instance', () => {

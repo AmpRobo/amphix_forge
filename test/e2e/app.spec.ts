@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { type ElectronApplication, type Page, expect, test, _electron as electron } from '@playwright/test'
@@ -42,4 +44,22 @@ test('connects to the simulated arm and streams telemetry', async () => {
   await page.getByRole('button', { name: 'Run demo trajectory' }).click()
   await expect(page.getByText('RUNNING')).toBeVisible({ timeout: 5_000 })
   await page.waitForTimeout(3_000) // let the chart fill for the screenshot
+})
+
+test('runs a provision script and streams its output', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amphix-provision-'))
+  fs.writeFileSync(path.join(dir, '10-hello.sh'), 'echo "hello from $(basename "$0")"\necho oops >&2\n')
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not a script')
+
+  await page.evaluate((d) => localStorage.setItem('amphix.provision.dir', d), dir)
+  await page.reload()
+  await page.getByRole('button', { name: 'Provision' }).click()
+  await expect(page.getByRole('button', { name: /^10-hello\.sh \d/ })).toBeVisible()
+  await expect(page.getByText('notes.txt')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Run 10-hello.sh' }).click()
+  await expect(page.getByText('hello from 10-hello.sh')).toBeVisible({ timeout: 5_000 })
+  await expect(page.getByText('oops')).toBeVisible()
+  await expect(page.getByText(/10-hello\.sh finished in/)).toBeVisible()
+  fs.rmSync(dir, { recursive: true, force: true })
 })
