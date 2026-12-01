@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { cx } from './ui'
-import { DashboardIcon, LogsIcon, ProvisionIcon, RobotIcon, SettingsIcon } from './icons'
+import { DashboardIcon, LogoIcon, LogsIcon, ProvisionIcon, RobotIcon, SettingsIcon } from './icons'
 
 export type PageId = 'dashboard' | 'robots' | 'logs' | 'provision' | 'settings'
 
@@ -16,9 +16,7 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (page:
   return (
     <nav className='flex w-56 shrink-0 flex-col border-r border-ink-800 bg-ink-900'>
       <div className='flex items-center gap-2.5 px-5 py-5'>
-        <div className='grid h-8 w-8 place-items-center rounded-lg border-2 border-accent font-mono text-sm font-bold text-accent'>
-          AX
-        </div>
+        <LogoIcon className='h-8 w-8 shrink-0 text-accent' />
         <div className='leading-tight'>
           <div className='text-sm font-semibold'>AmphiX Forge</div>
           <div className='text-[11px] text-ink-400'>Robotics Toolkit</div>
