@@ -7,7 +7,9 @@
 #                     libraries, Xvfb (headless e2e), packaging tools (deb/AppImage)
 #   2. Node.js      - via nvm, version pinned in .nvmrc (skipped if a matching Node exists)
 #   3. npm deps     - from package-lock.json, plus the Electron binary
-#   4. Verification - typecheck + unit tests
+#   4. Linux checks - Chromium sandbox (AppArmor), AppImage FUSE runtime,
+#                     Intel iGPU VA-API (hardware video) driver
+#   5. Verification - typecheck + unit tests
 #
 # Supported: Ubuntu/Debian (apt), Fedora/RHEL (dnf), macOS. Safe to re-run.
 #
@@ -25,6 +27,7 @@ SKIP_NODE=0
 SKIP_NPM=0
 VERIFY=1
 SANDBOX_FIX=0
+VAAPI_FIX=1
 ASSUME_YES=0
 
 # ------------------------------------------------------------------ output
@@ -56,6 +59,11 @@ Options:
   --no-verify      Skip the typecheck + unit test run at the end
   --sandbox-fix    Ubuntu 23.10+: install an AppArmor profile so Electron's
                    Chromium sandbox works for this checkout (needs sudo)
+  --no-vaapi-fix   Ubuntu + Intel iGPU: do NOT auto-install the newer VA-API driver.
+                   By default, when 'vainfo' fails or is missing, the script adds
+                   Intel's graphics PPA (ppa:kobuk-team/intel-graphics), upgrades
+                   libva + the iHD driver and adds you to the render/video groups.
+                   Fixes "vaInitialize failed" on new GPUs such as Lunar Lake.
   -y, --yes        Do not prompt (passes -y to the package manager)
   -h, --help       Show this help
 
@@ -70,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --skip-npm)    SKIP_NPM=1 ;;
     --no-verify)   VERIFY=0 ;;
     --sandbox-fix) SANDBOX_FIX=1 ;;
+    --no-vaapi-fix) VAAPI_FIX=0 ;;
     -y|--yes)      ASSUME_YES=1 ;;
     -h|--help)     usage; exit 0 ;;
     *) usage >&2; die "Unknown option: $1" ;;
@@ -308,6 +317,89 @@ if [[ "$OS" == Linux ]] && have ldconfig && ! ldconfig -p | grep 'libfuse\.so\.2
     warn "Fix: sudo dnf install fuse-libs"
   fi
   warn "Or run without FUSE: ./<App>.AppImage --appimage-extract-and-run"
+fi
+
+# ------------------------------------------------------------------ 4c. Intel iGPU VA-API driver
+
+# Chromium logs "vaInitialize failed: unknown libva error" when libva cannot load
+# a driver for the GPU. It is harmless (falls back to software video decode), but
+# on new Intel GPUs (e.g. Lunar Lake, Xe2) the distro driver is often too old:
+# Ubuntu 24.04 ships intel-media-driver 24.1 / libva 2.20, which do not support it.
+
+intel_gpu_present() {
+  local v
+  for v in /sys/class/drm/card*/device/vendor; do
+    [[ -r "$v" && "$(cat "$v")" == 0x8086 ]] && return 0
+  done
+  return 1
+}
+vaapi_works() { have vainfo && vainfo >/dev/null 2>&1; }
+vaapi_works_ihd() { have vainfo && LIBVA_DRIVER_NAME=iHD vainfo >/dev/null 2>&1; }
+os_id() { ( . /etc/os-release 2>/dev/null && echo "${ID:-}" ); }
+
+install_intel_vaapi() {
+  need_sudo
+  local yes=()
+  [[ $ASSUME_YES -eq 1 ]] && yes=(-y)
+
+  if ! grep -rqs 'kobuk-team/intel-graphics' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+    have add-apt-repository ||
+      DEBIAN_FRONTEND=noninteractive $SUDO apt-get install "${yes[@]}" --no-install-recommends software-properties-common
+    $SUDO add-apt-repository -y ppa:kobuk-team/intel-graphics
+  fi
+  $SUDO apt-get update
+  # List the libva libs explicitly so they are upgraded together with the driver.
+  DEBIAN_FRONTEND=noninteractive $SUDO apt-get install "${yes[@]}" \
+    intel-media-va-driver-non-free libva2 libva-drm2 libva-x11-2 libva-wayland2 vainfo
+
+  local g missing=()
+  for g in render video; do
+    if getent group "$g" >/dev/null && [[ " $(id -nG "$USER") " != *" $g "* ]]; then
+      missing+=("$g")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    $SUDO usermod -aG "$(IFS=,; echo "${missing[*]}")" "$USER"
+    ok "Added $USER to group(s): ${missing[*]} (log out and back in to apply)"
+  fi
+
+  # libva 2.20 maps the 'xe' kernel driver to a non-existent xe_drv_video.so;
+  # pin the Intel iHD driver if auto-detection still fails.
+  if ! vaapi_works && vaapi_works_ihd && ! grep -qs 'LIBVA_DRIVER_NAME' "$HOME/.profile"; then
+    printf '\n# VA-API: use the Intel iHD driver (added by setup-dev-env.sh)\nexport LIBVA_DRIVER_NAME=iHD\n' >> "$HOME/.profile"
+    ok "Added 'export LIBVA_DRIVER_NAME=iHD' to ~/.profile"
+  fi
+}
+
+if [[ "$OS" == Linux ]] && intel_gpu_present; then
+  step "Checking Intel GPU hardware video acceleration (VA-API)"
+  if vaapi_works; then
+    ok "VA-API works"
+  elif [[ $VAAPI_FIX -eq 1 && $SKIP_SYSTEM -eq 0 ]]; then
+    if [[ "$PKG" == apt && "$(os_id)" == ubuntu ]]; then
+      if have vainfo; then warn "vainfo fails: installing a newer Intel VA-API driver"
+      else warn "vainfo is not installed: installing the Intel VA-API driver"; fi
+      install_intel_vaapi
+      if vaapi_works || vaapi_works_ihd; then
+        ok "VA-API works (open a new login session to pick up group/env changes)"
+      else
+        warn "vainfo still fails. Log out and back in (or reboot), then run 'vainfo' to check."
+      fi
+    else
+      warn "VA-API is not working, and the automatic fix only supports Ubuntu. Install a recent"
+      warn "Intel media driver manually"
+      warn "(Debian: intel-media-va-driver-non-free from non-free; Fedora: intel-media-driver from RPM Fusion)."
+    fi
+  else
+    if have vainfo; then
+      warn "VA-API is not working on this Intel GPU (vainfo fails), so 'npm run dev' logs"
+    else
+      warn "'vainfo' is not installed, so VA-API could not be checked. If 'npm run dev' logs"
+    fi
+    warn "\"vaInitialize failed: unknown libva error\". This is harmless (software decode is used),"
+    warn "but on new GPUs (e.g. Lunar Lake) the distro driver is too old. Skipped the automatic"
+    warn "fix (--skip-system / --no-vaapi-fix); re-run without them to install it on Ubuntu."
+  fi
 fi
 
 # ------------------------------------------------------------------ 5. verify
