@@ -8,7 +8,7 @@ import { useRobots } from '@/state/robots'
 const MODE_LABEL = { idle: 'IDLE', running: 'RUNNING', homing: 'HOMING', estop: 'E-STOP' } as const
 
 export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
-  const { robots, selected, select, connect, command } = useRobots()
+  const { robots, selected, select, connect, disconnect, command } = useRobots()
   const [feedback, setFeedback] = useState<string>()
 
   if (!selected) {
@@ -45,7 +45,9 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
           <ConnectionBadge state={state} />
           <span className='font-mono text-xs text-ink-400'>{descriptor.address}</span>
         </div>
-        {!online && (
+        {online ? (
+          <Button onClick={() => disconnect(descriptor.id)}>Disconnect</Button>
+        ) : (
           <div className='flex gap-2'>
             <Button variant='ghost' onClick={onOpenRobots}>
               Manage robots
