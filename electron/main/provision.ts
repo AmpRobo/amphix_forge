@@ -4,12 +4,15 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
   IpcChannel,
+  type ProvisionDownloadRequest,
+  type ProvisionDownloadResult,
   type ProvisionExit,
   type ProvisionListResult,
   type ProvisionOutput,
   type ProvisionRunResult,
   type ProvisionScript,
 } from '../../shared/ipc'
+import { downloadFromGitHub, parseGitHubSource } from './github'
 import { createLogger } from './logger'
 
 const log = createLogger('provision')
@@ -25,6 +28,7 @@ interface ActiveRun {
 }
 
 let active: ActiveRun | undefined
+let downloading = false
 let nextRunId = 1
 
 function broadcast(channel: string, payload: unknown) {
@@ -66,8 +70,33 @@ async function resolveScript(dir: string, name: string): Promise<string> {
   return full
 }
 
+async function download(req: ProvisionDownloadRequest): Promise<ProvisionDownloadResult> {
+  if (active) return { ok: false, message: `${active.name} is still running` }
+  if (downloading) return { ok: false, message: 'A download is already in progress' }
+  if (!req.destDir) return { ok: false, message: 'No destination folder' }
+
+  downloading = true
+  try {
+    const source = parseGitHubSource(req.url, req.ref, req.path)
+    log.info(`Downloading github.com/${source.owner}/${source.repo}@${source.ref || 'HEAD'}:/${source.path} -> ${req.destDir}`)
+    const { commit, files } = await downloadFromGitHub(source, req.destDir, {
+      token: req.token,
+      onProgress: (message) => broadcast(IpcChannel.ProvisionDownloadProgress, message),
+    })
+    log.info(`Downloaded ${files.length} file(s) at ${commit.slice(0, 7)}`)
+    return { ok: true, commit, files }
+  } catch (err) {
+    const message = (err as Error).message
+    log.warn(`GitHub download failed: ${message}`)
+    return { ok: false, message }
+  } finally {
+    downloading = false
+  }
+}
+
 async function runScript(dir: string, name: string): Promise<ProvisionRunResult> {
   if (active) return { ok: false, message: `${active.name} is still running` }
+  if (downloading) return { ok: false, message: 'Wait for the download to finish' }
 
   let script: string
   try {
@@ -171,4 +200,5 @@ export function registerProvisionHandlers() {
   ipcMain.handle(IpcChannel.ProvisionList, (_e, dir: string) => listScripts(dir))
   ipcMain.handle(IpcChannel.ProvisionRun, (_e, dir: string, name: string) => runScript(dir, name))
   ipcMain.handle(IpcChannel.ProvisionStop, (_e, runId: number) => stopRun(runId))
+  ipcMain.handle(IpcChannel.ProvisionDownload, (_e, req: ProvisionDownloadRequest) => download(req))
 }

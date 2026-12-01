@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type InputHTMLAttributes } from 'react'
 import type { ProvisionExit, ProvisionOutput, ProvisionScript } from '@shared/ipc'
 import { Button, Card, cx } from '@/components/ui'
 
 const DIR_STORAGE_KEY = 'amphix.provision.dir'
+const GITHUB_STORAGE_KEY = 'amphix.provision.github'
 const MAX_OUTPUT_CHUNKS = 5000
 
 interface Run {
@@ -30,6 +31,121 @@ function RunStatus({ run, starting }: { run?: Run; starting: boolean }) {
   )
 }
 
+interface GitHubForm {
+  url: string
+  ref: string
+  path: string
+}
+
+function loadGitHubForm(): GitHubForm {
+  try {
+    return { url: '', ref: '', path: '', ...JSON.parse(localStorage.getItem(GITHUB_STORAGE_KEY) ?? '{}') }
+  } catch {
+    return { url: '', ref: '', path: '' }
+  }
+}
+
+function Field({ label, hint, ...props }: { label: string; hint?: string } & InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <label className='flex min-w-0 flex-col gap-1'>
+      <span className='text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-400'>{label}</span>
+      <input
+        {...props}
+        className='rounded-lg border border-ink-700 bg-ink-950 px-3 py-1.5 font-mono text-xs text-ink-50 placeholder:text-ink-600 focus:border-accent focus:outline-none disabled:opacity-50'
+      />
+      {hint && <span className='text-[11px] text-ink-400'>{hint}</span>}
+    </label>
+  )
+}
+
+/** Pull a file or folder from a GitHub branch into the current provision folder. */
+function GitHubDownload({
+  dir,
+  disabled,
+  onStart,
+  onProgress,
+  onDone,
+}: {
+  dir: string
+  disabled: boolean
+  onStart: () => void
+  onProgress: (line: string, stream?: ProvisionOutput['stream']) => void
+  onDone: () => void
+}) {
+  const [form, setForm] = useState<GitHubForm>(loadGitHubForm)
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  // Set synchronously before invoking so no early progress message is dropped.
+  const busyRef = useRef(false)
+
+  useEffect(() => {
+    localStorage.setItem(GITHUB_STORAGE_KEY, JSON.stringify(form))
+  }, [form])
+
+  useEffect(
+    () =>
+      window.amphix.provision.onDownloadProgress((message) => {
+        if (busyRef.current) onProgress(`${message}\n`)
+      }),
+    [onProgress],
+  )
+
+  const set = (key: keyof GitHubForm) => (e: ChangeEvent<HTMLInputElement>) =>
+    setForm((prev) => ({ ...prev, [key]: e.target.value }))
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy || disabled || !form.url.trim()) return
+    busyRef.current = true
+    setBusy(true)
+    onStart()
+    try {
+      const result = await window.amphix.provision.download({ ...form, destDir: dir, token: token || undefined })
+      if (result.ok) onProgress(`Done: ${result.files?.length ?? 0} file(s) from commit ${result.commit?.slice(0, 7)}\n`)
+      else onProgress(`Download failed: ${result.message ?? 'unknown error'}\n`, 'stderr')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+      onDone()
+    }
+  }
+
+  return (
+    <Card title='Download from GitHub'>
+      <form onSubmit={submit} className='grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] items-start gap-3'>
+        <Field
+          label='Repository'
+          placeholder='owner/repo or https://github.com/owner/repo'
+          value={form.url}
+          onChange={set('url')}
+          disabled={busy}
+          required
+        />
+        <Field label='Branch' placeholder='default branch' value={form.ref} onChange={set('ref')} disabled={busy} hint='Branch, tag or commit' />
+        <Field label='Path in repo' placeholder='whole repo → <repo>/' value={form.path} onChange={set('path')} disabled={busy} hint='Folder or single file' />
+        <Field
+          label='Token'
+          type='password'
+          placeholder='optional'
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          disabled={busy}
+          autoComplete='off'
+          hint='Private repos only'
+        />
+        <Button type='submit' variant='primary' className='mt-[18px]' disabled={busy || disabled || !dir || !form.url.trim()}>
+          {busy ? 'Downloading…' : 'Download'}
+        </Button>
+      </form>
+      <p className='mt-2 text-[11px] text-ink-400'>
+        Files are written into the current folder, overwriting files with the same name. With a path, that folder's contents (or
+        that file) go directly into it, keeping sub-folders; with no path the whole repository goes into a sub-folder named after
+        the repo.
+      </p>
+    </Card>
+  )
+}
+
 export function Provision() {
   const [dir, setDir] = useState<string>(() => localStorage.getItem(DIR_STORAGE_KEY) ?? '')
   const [scripts, setScripts] = useState<ProvisionScript[]>([])
@@ -38,6 +154,8 @@ export function Provision() {
   const [run, setRun] = useState<Run>()
   const [starting, setStarting] = useState(false)
   const [output, setOutput] = useState<ProvisionOutput[]>([])
+  const [showGitHub, setShowGitHub] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const runIdRef = useRef<number | undefined>(undefined)
   const bottom = useRef<HTMLDivElement>(null)
 
@@ -83,7 +201,7 @@ export function Provision() {
   }
 
   const start = async (name = selected) => {
-    if (!name || running) return
+    if (!name || running || downloading) return
     setStarting(true)
     setOutput([])
     setRun(undefined)
@@ -97,6 +215,22 @@ export function Provision() {
       setOutput([{ runId: -1, stream: 'stderr', data: `${result.message ?? 'Could not start script'}\n` }])
     }
   }
+
+  const appendLocal = useCallback((data: string, stream: ProvisionOutput['stream'] = 'stdout') => {
+    setOutput((prev) => [...prev.slice(-MAX_OUTPUT_CHUNKS + 1), { runId: -1, stream, data }])
+  }, [])
+
+  const downloadStarted = useCallback(() => {
+    runIdRef.current = undefined
+    setRun(undefined)
+    setOutput([])
+    setDownloading(true)
+  }, [])
+
+  const downloadDone = useCallback(() => {
+    setDownloading(false)
+    void refresh()
+  }, [refresh])
 
   const stop = () => {
     if (run && !run.exit) void window.amphix.provision.stop(run.id)
@@ -115,7 +249,10 @@ export function Provision() {
           </p>
         </div>
         <div className='flex shrink-0 gap-2'>
-          <Button onClick={choose} disabled={running}>
+          <Button variant={showGitHub ? 'primary' : 'secondary'} onClick={() => setShowGitHub((v) => !v)} aria-pressed={showGitHub}>
+            GitHub
+          </Button>
+          <Button onClick={choose} disabled={running || downloading}>
             Choose folder
           </Button>
           <Button variant='ghost' onClick={() => window.amphix.provision.openDir(dir)} disabled={!dir}>
@@ -126,6 +263,16 @@ export function Provision() {
           </Button>
         </div>
       </header>
+
+      {showGitHub && (
+        <GitHubDownload
+          dir={dir}
+          disabled={running}
+          onStart={downloadStarted}
+          onProgress={appendLocal}
+          onDone={downloadDone}
+        />
+      )}
 
       <div className='grid min-h-0 flex-1 grid-cols-[280px_1fr] gap-4'>
         <Card title={`Scripts (${scripts.length})`} className='flex min-h-0 flex-col [&>div]:min-h-0 [&>div]:flex-1 [&>div]:overflow-auto [&>div]:p-2'>
@@ -141,7 +288,7 @@ export function Provision() {
                   <button
                     onClick={() => setSelected(s.name)}
                     onDoubleClick={() => void start(s.name)}
-                    disabled={running}
+                    disabled={running || downloading}
                     aria-pressed={active}
                     className={cx(
                       'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed',
@@ -168,7 +315,7 @@ export function Provision() {
                   Stop
                 </Button>
               ) : (
-                <Button variant='primary' onClick={() => void start()} disabled={!selected}>
+                <Button variant='primary' onClick={() => void start()} disabled={!selected || downloading}>
                   Run {selected ?? ''}
                 </Button>
               )}

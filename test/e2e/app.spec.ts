@@ -63,3 +63,13 @@ test('runs a provision script and streams its output', async () => {
   await expect(page.getByText(/10-hello\.sh finished in/)).toBeVisible()
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('shows the GitHub download panel and reports invalid sources', async () => {
+  await page.getByRole('button', { name: 'Provision' }).click()
+  await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+  await page.getByLabel('Repository').fill('https://gitlab.com/a/b')
+  await page.getByLabel('Branch').fill('main')
+  await page.getByLabel('Path in repo').fill('scripts')
+  await page.getByRole('button', { name: 'Download', exact: true }).click()
+  await expect(page.getByText(/Download failed: Not a github\.com URL/)).toBeVisible()
+})

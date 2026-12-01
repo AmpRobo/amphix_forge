@@ -23,6 +23,7 @@ export const IpcChannel = {
   ProvisionList: 'provision:list',
   ProvisionRun: 'provision:run',
   ProvisionStop: 'provision:stop',
+  ProvisionDownload: 'provision:download',
   UpdateCheck: 'update:check',
   UpdateDownload: 'update:download',
   UpdateCancel: 'update:cancel',
@@ -34,6 +35,7 @@ export const IpcChannel = {
   LogEntry: 'log:entry',
   ProvisionOutput: 'provision:output',
   ProvisionExit: 'provision:exit',
+  ProvisionDownloadProgress: 'provision:download-progress',
   UpdateAvailable: 'update:available',
   UpdateProgress: 'update:progress',
   UpdateError: 'update:error',
@@ -157,6 +159,29 @@ export interface ProvisionExit {
   durationMs: number
 }
 
+/** Download a file or folder from a GitHub repository into a local folder. */
+export interface ProvisionDownloadRequest {
+  /** `owner/repo`, a repo URL, or a `/tree/<branch>/<path>` URL copied from GitHub. */
+  url: string
+  /** Branch, tag or commit; empty = the ref in the URL, else the default branch. */
+  ref?: string
+  /** Path inside the repository (folder or single file); empty = the path in the URL, else repo root. */
+  path?: string
+  /** Local folder to write into. */
+  destDir: string
+  /** Optional GitHub token for private repositories. Not stored. */
+  token?: string
+}
+
+export interface ProvisionDownloadResult {
+  ok: boolean
+  /** Commit the files were taken from. */
+  commit?: string
+  /** Paths written, relative to `destDir`. */
+  files?: string[]
+  message?: string
+}
+
 // ---------------------------------------------------------------- updater
 
 export interface UpdateAvailability {
@@ -208,6 +233,9 @@ export interface AmphixApi {
     /** Run `<dir>/<name>` with bash. Only one script runs at a time. */
     run(dir: string, name: string): Promise<ProvisionRunResult>
     stop(runId: number): Promise<void>
+    /** Fetch a branch's file/folder from GitHub into `destDir`, overwriting existing files. */
+    download(request: ProvisionDownloadRequest): Promise<ProvisionDownloadResult>
+    onDownloadProgress(listener: (message: string) => void): Unsubscribe
     onOutput(listener: (output: ProvisionOutput) => void): Unsubscribe
     onExit(listener: (exit: ProvisionExit) => void): Unsubscribe
   }

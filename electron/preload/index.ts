@@ -34,6 +34,8 @@ const api: AmphixApi = {
     list: (dir) => ipcRenderer.invoke(IpcChannel.ProvisionList, dir),
     run: (dir, name) => ipcRenderer.invoke(IpcChannel.ProvisionRun, dir, name),
     stop: (runId) => ipcRenderer.invoke(IpcChannel.ProvisionStop, runId),
+    download: (request) => ipcRenderer.invoke(IpcChannel.ProvisionDownload, request),
+    onDownloadProgress: (listener) => subscribe(IpcChannel.ProvisionDownloadProgress, listener),
     onOutput: (listener) => subscribe(IpcChannel.ProvisionOutput, listener),
     onExit: (listener) => subscribe(IpcChannel.ProvisionExit, listener),
   },
