@@ -187,8 +187,11 @@ shell_rc() {
 }
 
 source_nvm() {
+  # --no-use: skip nvm's auto "use default", which returns non-zero when no
+  # Node version is installed/aliased yet (always the case on a fresh nvm).
   # shellcheck disable=SC1091
-  . "$NVM_DIR/nvm.sh"
+  . "$NVM_DIR/nvm.sh" --no-use
+  type nvm >/dev/null 2>&1 || { echo "nvm did not load from $NVM_DIR/nvm.sh" >&2; return 1; }
 }
 load_nvm() {
   export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -295,7 +298,8 @@ fi
 # ------------------------------------------------------------------ 4b. AppImage runtime (FUSE 2)
 
 # AppImages need libfuse.so.2. Ubuntu 22.04+ ships only FUSE 3 by default.
-if [[ "$OS" == Linux ]] && have ldconfig && ! ldconfig -p | grep -q 'libfuse\.so\.2'; then
+# (no grep -q: it exits early, ldconfig gets SIGPIPE, and pipefail reports failure)
+if [[ "$OS" == Linux ]] && have ldconfig && ! ldconfig -p | grep 'libfuse\.so\.2' >/dev/null; then
   warn "libfuse.so.2 is missing, so built AppImages will not start (\"AppImages require FUSE\")."
   if [[ "$PKG" == apt ]]; then
     warn "Fix: sudo apt install $(apt_pick libfuse2t64 libfuse2)"
