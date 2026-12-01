@@ -49,6 +49,24 @@ export const ProvisionIcon = () => (
   </Icon>
 )
 
+export const FolderIcon = (props: SVGProps<SVGSVGElement>) => (
+  <Icon width={15} height={15} {...props}>
+    <path d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' />
+  </Icon>
+)
+
+export const UpIcon = (props: SVGProps<SVGSVGElement>) => (
+  <Icon width={15} height={15} {...props}>
+    <path d='M12 19V5M5 12l7-7 7 7' />
+  </Icon>
+)
+
+export const ScriptIcon = (props: SVGProps<SVGSVGElement>) => (
+  <Icon width={15} height={15} {...props}>
+    <path d='M4 17l6-5-6-5M12 19h8' />
+  </Icon>
+)
+
 export const SettingsIcon = () => (
   <Icon>
     <circle cx='12' cy='12' r='3' />

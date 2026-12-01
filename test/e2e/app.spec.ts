@@ -61,6 +61,19 @@ test('runs a provision script and streams its output', async () => {
   await expect(page.getByText('hello from 10-hello.sh')).toBeVisible({ timeout: 5_000 })
   await expect(page.getByText('oops')).toBeVisible()
   await expect(page.getByText(/10-hello\.sh finished in/)).toBeVisible()
+
+  // Folder list: enter a sub-folder, see its scripts, then go back up.
+  fs.mkdirSync(path.join(dir, 'jetson'))
+  fs.mkdirSync(path.join(dir, '.hidden'))
+  fs.writeFileSync(path.join(dir, 'jetson', '20-inner.sh'), 'echo inner\n')
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('button', { name: 'jetson/' })).toBeVisible()
+  await expect(page.getByText('.hidden')).toHaveCount(0)
+  await page.getByRole('button', { name: 'jetson/' }).click()
+  await expect(page.getByRole('button', { name: /^20-inner\.sh \d/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^10-hello\.sh \d/ })).toHaveCount(0)
+  await page.getByRole('button', { name: '..' }).click()
+  await expect(page.getByRole('button', { name: /^10-hello\.sh \d/ })).toBeVisible()
   fs.rmSync(dir, { recursive: true, force: true })
 })
 

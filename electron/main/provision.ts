@@ -7,6 +7,7 @@ import {
   type ProvisionDownloadRequest,
   type ProvisionDownloadResult,
   type ProvisionExit,
+  type ProvisionFolder,
   type ProvisionListResult,
   type ProvisionOutput,
   type ProvisionRunResult,
@@ -41,20 +42,32 @@ function defaultDir() {
   return path.join(app.getPath('userData'), 'provision')
 }
 
-async function listScripts(dir: string): Promise<ProvisionListResult> {
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { numeric: true })
+
+async function listScripts(rawDir: string): Promise<ProvisionListResult> {
+  const dir = path.resolve(rawDir)
+  const up = path.dirname(dir)
+  const parent = up === dir ? undefined : up
   try {
     const entries = await fs.readdir(dir, { withFileTypes: true })
+    const folders: ProvisionFolder[] = []
     const scripts: ProvisionScript[] = []
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.sh')) continue
       const full = path.join(dir, entry.name)
-      const stat = await fs.stat(full)
-      scripts.push({ name: entry.name, path: full, size: stat.size, modified: stat.mtimeMs })
+      // Follow symlinks so linked folders/scripts show up too.
+      const stat = await fs.stat(full).catch(() => undefined)
+      if (!stat) continue
+      if (stat.isDirectory()) {
+        if (!entry.name.startsWith('.')) folders.push({ name: entry.name, path: full })
+      } else if (stat.isFile() && entry.name.endsWith('.sh')) {
+        scripts.push({ name: entry.name, path: full, size: stat.size, modified: stat.mtimeMs })
+      }
     }
-    scripts.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-    return { ok: true, scripts }
+    folders.sort(byName)
+    scripts.sort(byName)
+    return { ok: true, dir, parent, folders, scripts }
   } catch (err) {
-    return { ok: false, scripts: [], message: (err as Error).message }
+    return { ok: false, dir, parent, folders: [], scripts: [], message: (err as Error).message }
   }
 }
 

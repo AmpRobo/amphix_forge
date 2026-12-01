@@ -133,8 +133,20 @@ export interface ProvisionScript {
   modified: number
 }
 
+/** A sub-folder directly inside the current provision folder. */
+export interface ProvisionFolder {
+  name: string
+  path: string
+}
+
 export interface ProvisionListResult {
   ok: boolean
+  /** Absolute, normalised path of the listed folder. */
+  dir: string
+  /** Parent folder, or `undefined` at the filesystem root. */
+  parent?: string
+  /** Non-hidden sub-folders, sorted by name. */
+  folders: ProvisionFolder[]
   scripts: ProvisionScript[]
   message?: string
 }

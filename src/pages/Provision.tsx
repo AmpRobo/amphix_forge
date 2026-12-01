@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type InputHTMLAttributes } from 'react'
-import type { ProvisionExit, ProvisionOutput, ProvisionScript } from '@shared/ipc'
+import type { ProvisionExit, ProvisionFolder, ProvisionOutput, ProvisionScript } from '@shared/ipc'
+import { FolderIcon, ScriptIcon, UpIcon } from '@/components/icons'
 import { Button, Card, cx } from '@/components/ui'
 
 const DIR_STORAGE_KEY = 'amphix.provision.dir'
@@ -149,6 +150,8 @@ function GitHubDownload({
 export function Provision() {
   const [dir, setDir] = useState<string>(() => localStorage.getItem(DIR_STORAGE_KEY) ?? '')
   const [scripts, setScripts] = useState<ProvisionScript[]>([])
+  const [folders, setFolders] = useState<ProvisionFolder[]>([])
+  const [parent, setParent] = useState<string>()
   const [listError, setListError] = useState<string>()
   const [selected, setSelected] = useState<string>()
   const [run, setRun] = useState<Run>()
@@ -170,6 +173,8 @@ export function Provision() {
     if (!dir) return
     const result = await window.amphix.provision.list(dir)
     setScripts(result.scripts)
+    setFolders(result.folders)
+    setParent(result.parent)
     setListError(result.ok ? undefined : result.message)
     setSelected((prev) => (prev && result.scripts.some((s) => s.name === prev) ? prev : result.scripts[0]?.name))
   }, [dir])
@@ -275,12 +280,41 @@ export function Provision() {
       )}
 
       <div className='grid min-h-0 flex-1 grid-cols-[280px_1fr] gap-4'>
-        <Card title={`Scripts (${scripts.length})`} className='flex min-h-0 flex-col [&>div]:min-h-0 [&>div]:flex-1 [&>div]:overflow-auto [&>div]:p-2'>
+        <Card
+          title={`Folders (${folders.length}) · Scripts (${scripts.length})`}
+          className='flex min-h-0 flex-col [&>div]:min-h-0 [&>div]:flex-1 [&>div]:overflow-auto [&>div]:p-2'
+        >
           {listError && <p className='p-2 text-sm text-danger'>{listError}</p>}
-          {!listError && scripts.length === 0 && (
-            <p className='p-2 text-sm text-ink-400'>No .sh files in this folder.</p>
-          )}
           <ul className='flex flex-col gap-0.5'>
+            {parent && (
+              <li>
+                <button
+                  onClick={() => setDir(parent)}
+                  disabled={running || downloading}
+                  title={parent}
+                  className='flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-ink-400 transition hover:bg-ink-850 disabled:cursor-not-allowed'
+                >
+                  <UpIcon className='shrink-0' />
+                  <span className='font-mono text-xs'>..</span>
+                </button>
+              </li>
+            )}
+            {folders.map((f) => (
+              <li key={f.name}>
+                <button
+                  onClick={() => setDir(f.path)}
+                  disabled={running || downloading}
+                  title={f.path}
+                  className='flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-ink-200 transition hover:bg-ink-850 disabled:cursor-not-allowed'
+                >
+                  <FolderIcon className='shrink-0 text-accent' />
+                  <span className='truncate font-mono text-xs'>{f.name}/</span>
+                </button>
+              </li>
+            ))}
+            {!listError && folders.length === 0 && scripts.length === 0 && (
+              <li className='p-2 text-sm text-ink-400'>This folder is empty (no sub-folders or .sh files).</li>
+            )}
             {scripts.map((s) => {
               const active = s.name === selected
               return (
@@ -295,7 +329,10 @@ export function Provision() {
                       active ? 'bg-ink-800 text-ink-50' : 'text-ink-200 hover:bg-ink-850',
                     )}
                   >
-                    <span className='truncate font-mono text-xs'>{s.name}</span>
+                    <span className='flex min-w-0 items-center gap-2'>
+                      <ScriptIcon className='shrink-0 text-ink-400' />
+                      <span className='truncate font-mono text-xs'>{s.name}</span>
+                    </span>
                     <span className='shrink-0 text-[11px] text-ink-400'>{formatSize(s.size)}</span>
                   </button>
                 </li>
