@@ -73,7 +73,8 @@ amphix_forge/
 │   └── preload/
 │       └── index.ts          contextBridge: exposes typed `window.amphix`
 ├── shared/
-│   └── ipc.ts                IPC channel names + payload types (single source of truth)
+│   ├── ipc.ts                IPC channel names + payload types (single source of truth)
+│   └── scriptHeader.ts       Parses `# @option` headers of provision scripts (unit tested)
 ├── src/                      Renderer (React)
 │   ├── App.tsx               Shell: sidebar, page switch, status bar
 │   ├── state/robots.tsx      Robot list / status / telemetry context
@@ -114,6 +115,42 @@ Implement `RobotDriver` from `electron/main/robots/drivers.ts` (`connect`,
 `disconnect`, `command`, `onTelemetry`) and register an instance in
 `electron/main/robots/manager.ts`. Native modules such as `serialport` belong in
 `dependencies` so Vite keeps them external.
+
+## Provision script options
+
+When you select a script on the **Provision** page, the app reads the comment
+block at the top of the file (up to the first line of code) and builds a form
+from it. Each option's value is passed to the script as an environment variable
+of the same name, and the app remembers the last values used for each script.
+
+```bash
+#!/usr/bin/env bash
+# @title       Flash controller firmware
+# @description Flashes the motor controller over serial.
+# @description Repeat the tag for more lines.
+#
+# @option PORT    select:/dev/ttyUSB0|/dev/ttyACM0  "Serial port"  /dev/ttyUSB0
+# @option BAUD    number:9600..921600               "Baud rate"    115200 -- Must match the bootloader
+# @option VERIFY  bool                              "Verify after flashing"  true
+# @option HOST    string                            "Robot host"   "robot 1.local"
+set -euo pipefail
+
+echo "Flashing via $PORT at $BAUD baud (verify=$VERIFY, host=$HOST)"
+```
+
+Syntax: `# @option NAME TYPE "Label" [DEFAULT] [-- help text]`
+
+| Type | Field | Value passed |
+| --- | --- | --- |
+| `string` | text box | as typed |
+| `number`, `number:MIN..MAX` | number box (either bound optional) | the number as typed; may be left empty (not set) |
+| `bool` | checkbox | `true` / `false` |
+| `select:A\|B\|C` | dropdown (quote the whole type for choices with spaces: `"select:Fast mode\|Safe mode"`) | the chosen item |
+
+Quote the label or default if it contains spaces. Values are checked again in
+the main process before the script starts. Header lines that cannot be parsed
+show up as warnings under the form. Reserved variables such as `PATH`, `HOME`
+and `LD_*` cannot be used as option names.
 
 ## Packaging and releases
 

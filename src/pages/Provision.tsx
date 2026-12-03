@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type InputHTMLAttributes } from 'react'
-import type { ProvisionExit, ProvisionFolder, ProvisionOutput, ProvisionScript } from '@shared/ipc'
+import type {
+  ProvisionExit,
+  ProvisionFolder,
+  ProvisionOption,
+  ProvisionOutput,
+  ProvisionScript,
+  ProvisionScriptInfo,
+  ProvisionValues,
+} from '@shared/ipc'
+import { checkValue } from '@shared/scriptHeader'
 import { FolderIcon, ScriptIcon, UpIcon } from '@/components/icons'
 import { Button, Card, cx } from '@/components/ui'
 
 const DIR_STORAGE_KEY = 'amphix.provision.dir'
 const GITHUB_STORAGE_KEY = 'amphix.provision.github'
+const VALUES_STORAGE_KEY = 'amphix.provision.values'
 const MAX_OUTPUT_CHUNKS = 5000
 
 interface Run {
@@ -147,6 +157,191 @@ function GitHubDownload({
   )
 }
 
+// ---------------------------------------------------------------- script options
+
+/** Last-used option values, keyed by absolute script path. */
+function loadSavedValues(script: string): ProvisionValues {
+  try {
+    const all = JSON.parse(localStorage.getItem(VALUES_STORAGE_KEY) ?? '{}') as Record<string, ProvisionValues>
+    return all[script] ?? {}
+  } catch {
+    return {}
+  }
+}
+
+function saveValues(script: string, values: ProvisionValues) {
+  let all: Record<string, ProvisionValues> = {}
+  try {
+    all = JSON.parse(localStorage.getItem(VALUES_STORAGE_KEY) ?? '{}')
+  } catch {
+    // start over
+  }
+  all[script] = values
+  localStorage.setItem(VALUES_STORAGE_KEY, JSON.stringify(all))
+}
+
+/** Defaults, overridden by saved values that are still valid for the current header. */
+function initialValues(options: ProvisionOption[], saved: ProvisionValues): ProvisionValues {
+  const values: ProvisionValues = {}
+  for (const o of options) {
+    const prev = saved[o.name]
+    values[o.name] = prev !== undefined && !checkValue(o, prev) ? prev : o.default
+  }
+  return values
+}
+
+function shellQuote(value: string) {
+  return /^[A-Za-z0-9_./:@%+,=-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`
+}
+
+const inputClass =
+  'w-full rounded-lg border bg-ink-950 px-3 py-1.5 font-mono text-xs text-ink-50 placeholder:text-ink-600 focus:outline-none disabled:opacity-50'
+
+function OptionField({
+  option,
+  value,
+  error,
+  disabled,
+  onChange,
+}: {
+  option: ProvisionOption
+  value: string
+  error?: string
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  const border = error ? 'border-danger focus:border-danger' : 'border-ink-700 focus:border-accent'
+  const id = `provision-opt-${option.name}`
+  const label = (
+    <span className='flex items-baseline justify-between gap-2'>
+      <span className='truncate text-xs font-medium text-ink-200'>{option.label}</span>
+      <code className='shrink-0 text-[10px] text-ink-600'>{option.name}</code>
+    </span>
+  )
+
+  let control
+  if (option.type === 'bool') {
+    return (
+      <div className='flex min-w-0 flex-col gap-1'>
+        <label htmlFor={id} className='flex cursor-pointer items-center gap-2 rounded-lg border border-ink-700 bg-ink-950 px-3 py-[7px]'>
+          <input
+            id={id}
+            type='checkbox'
+            checked={value === 'true'}
+            disabled={disabled}
+            onChange={(e) => onChange(e.target.checked ? 'true' : 'false')}
+            className='h-3.5 w-3.5 accent-[var(--color-accent)]'
+          />
+          <span className='min-w-0 flex-1'>{label}</span>
+        </label>
+        {option.help && <span className='text-[11px] text-ink-400'>{option.help}</span>}
+      </div>
+    )
+  } else if (option.type === 'select') {
+    control = (
+      <select id={id} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={cx(inputClass, border)}>
+        {option.choices?.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    )
+  } else {
+    control = (
+      <input
+        id={id}
+        type={option.type === 'number' ? 'number' : 'text'}
+        min={option.min}
+        max={option.max}
+        step='any'
+        value={value}
+        disabled={disabled}
+        placeholder={option.type === 'number' ? [option.min, option.max].filter((n) => n !== undefined).join(' – ') : ''}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        className={cx(inputClass, border)}
+      />
+    )
+  }
+
+  return (
+    <div className='flex min-w-0 flex-col gap-1'>
+      <label htmlFor={id}>{label}</label>
+      {control}
+      {error ? (
+        <span className='text-[11px] text-danger'>{error}</span>
+      ) : (
+        option.help && <span className='text-[11px] text-ink-400'>{option.help}</span>
+      )}
+    </div>
+  )
+}
+
+function ScriptOptions({
+  name,
+  info,
+  values,
+  errors,
+  disabled,
+  onChange,
+  onReset,
+}: {
+  name: string
+  info?: ProvisionScriptInfo
+  values: ProvisionValues
+  errors: Record<string, string>
+  disabled: boolean
+  onChange: (name: string, value: string) => void
+  onReset: () => void
+}) {
+  const hasOptions = !!info?.options.length
+  return (
+    <section aria-label='Script options' className='min-h-0 overflow-auto border-t border-ink-800 px-4 py-3'>
+      <header className='mb-2 flex items-center justify-between gap-3'>
+        <h2 className='truncate text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-400'>{info?.title ?? name}</h2>
+        {hasOptions && (
+          <Button variant='ghost' className='shrink-0 px-2 py-0.5 text-xs' onClick={onReset} disabled={disabled}>
+            Reset to defaults
+          </Button>
+        )}
+      </header>
+      {!info && <p className='text-sm text-ink-400'>Reading script header…</p>}
+      {info && !info.ok && <p className='text-sm text-danger'>{info.message}</p>}
+      {info?.description && <p className='mb-3 whitespace-pre-line text-sm text-ink-200'>{info.description}</p>}
+      {hasOptions && (
+        <div className='grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3'>
+          {info.options.map((o) => (
+            <OptionField
+              key={o.name}
+              option={o}
+              value={values[o.name] ?? o.default}
+              error={errors[o.name]}
+              disabled={disabled}
+              onChange={(v) => onChange(o.name, v)}
+            />
+          ))}
+        </div>
+      )}
+      {info?.ok && !hasOptions && !info.description && (
+        <p className='text-xs text-ink-400'>
+          No options. Add <code className='text-ink-200'># @description …</code> and{' '}
+          <code className='text-ink-200'># @option NAME TYPE "Label" DEFAULT</code> lines to the top of the script to get a form here.
+        </p>
+      )}
+      {info?.warnings.length ? (
+        <ul className='mt-3 list-disc pl-5 text-[11px] text-warn'>
+          {info.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------- page
+
 export function Provision() {
   const [dir, setDir] = useState<string>(() => localStorage.getItem(DIR_STORAGE_KEY) ?? '')
   const [scripts, setScripts] = useState<ProvisionScript[]>([])
@@ -159,10 +354,53 @@ export function Provision() {
   const [output, setOutput] = useState<ProvisionOutput[]>([])
   const [showGitHub, setShowGitHub] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [info, setInfo] = useState<ProvisionScriptInfo>()
+  const [values, setValues] = useState<ProvisionValues>({})
   const runIdRef = useRef<number | undefined>(undefined)
+  // While `run()` is in flight the run id is unknown; output and exit events that
+  // arrive in that window belong to the new run (only one script runs at a time).
+  const startingRef = useRef(false)
+  const earlyExitRef = useRef<ProvisionExit | undefined>(undefined)
   const bottom = useRef<HTMLDivElement>(null)
 
   const running = starting || (run !== undefined && !run.exit)
+  const selectedPath = scripts.find((s) => s.name === selected)?.path
+
+  const optionErrors: Record<string, string> = {}
+  for (const o of info?.options ?? []) {
+    const error = checkValue(o, values[o.name] ?? o.default)
+    if (error) optionErrors[o.name] = error
+  }
+  const hasOptionErrors = Object.keys(optionErrors).length > 0
+
+  const loadInfo = useCallback(async () => {
+    if (!dir || !selected || !selectedPath) {
+      setInfo(undefined)
+      return
+    }
+    const next = await window.amphix.provision.describe(dir, selected)
+    setInfo(next)
+    setValues(initialValues(next.options, loadSavedValues(selectedPath)))
+  }, [dir, selected, selectedPath])
+
+  useEffect(() => {
+    setInfo(undefined)
+    void loadInfo()
+  }, [loadInfo])
+
+  const changeValue = (name: string, value: string) => {
+    setValues((prev) => {
+      const next = { ...prev, [name]: value }
+      if (selectedPath) saveValues(selectedPath, next)
+      return next
+    })
+  }
+
+  const resetValues = () => {
+    const defaults = initialValues(info?.options ?? [], {})
+    setValues(defaults)
+    if (selectedPath) saveValues(selectedPath, defaults)
+  }
 
   // First launch: fall back to <userData>/provision.
   useEffect(() => {
@@ -187,10 +425,12 @@ export function Provision() {
   useEffect(() => {
     const offs = [
       window.amphix.provision.onOutput((chunk) => {
-        if (chunk.runId === runIdRef.current) setOutput((prev) => [...prev.slice(-MAX_OUTPUT_CHUNKS + 1), chunk])
+        if (chunk.runId === runIdRef.current || startingRef.current)
+          setOutput((prev) => [...prev.slice(-MAX_OUTPUT_CHUNKS + 1), chunk])
       }),
       window.amphix.provision.onExit((exit) => {
-        setRun((prev) => (prev && prev.id === exit.runId ? { ...prev, exit } : prev))
+        if (startingRef.current) earlyExitRef.current = exit
+        else setRun((prev) => (prev && prev.id === exit.runId ? { ...prev, exit } : prev))
       }),
     ]
     return () => offs.forEach((off) => off())
@@ -207,17 +447,37 @@ export function Provision() {
 
   const start = async (name = selected) => {
     if (!name || running || downloading) return
+    // Double-clicking another script runs it with its saved values / defaults,
+    // since the form only shows the selected script.
+    let runValues = values
+    if (name !== selected) {
+      const script = scripts.find((s) => s.name === name)
+      const other = await window.amphix.provision.describe(dir, name)
+      runValues = initialValues(other.options, script ? loadSavedValues(script.path) : {})
+    } else if (hasOptionErrors) {
+      return
+    }
+
+    const preview = Object.entries(runValues)
+      .map(([k, v]) => `${k}=${shellQuote(v)} `)
+      .join('')
+    startingRef.current = true
+    earlyExitRef.current = undefined
     setStarting(true)
-    setOutput([])
     setRun(undefined)
-    const result = await window.amphix.provision.run(dir, name)
+    setOutput([{ runId: -1, stream: 'stdout', data: `$ ${preview}bash ${shellQuote(name)}\n` }])
+    const result = await window.amphix.provision.run(dir, name, runValues).finally(() => {
+      startingRef.current = false
+    })
     setStarting(false)
     if (result.ok && result.runId !== undefined) {
       runIdRef.current = result.runId
-      setRun({ id: result.runId, name, startedAt: Date.now() })
+      const earlyExit = earlyExitRef.current as ProvisionExit | undefined
+      const early = earlyExit?.runId === result.runId ? earlyExit : undefined
+      setRun({ id: result.runId, name, startedAt: Date.now(), exit: early })
     } else {
       runIdRef.current = undefined
-      setOutput([{ runId: -1, stream: 'stderr', data: `${result.message ?? 'Could not start script'}\n` }])
+      appendLocal(`${result.message ?? 'Could not start script'}\n`, 'stderr')
     }
   }
 
@@ -263,7 +523,14 @@ export function Provision() {
           <Button variant='ghost' onClick={() => window.amphix.provision.openDir(dir)} disabled={!dir}>
             Open
           </Button>
-          <Button variant='ghost' onClick={() => void refresh()} disabled={!dir}>
+          <Button
+            variant='ghost'
+            onClick={() => {
+              void refresh()
+              void loadInfo()
+            }}
+            disabled={!dir}
+          >
             Refresh
           </Button>
         </div>
@@ -342,24 +609,43 @@ export function Provision() {
         </Card>
 
         <div className='flex min-h-0 flex-col gap-3'>
-          <div className='flex items-center justify-between gap-3 rounded-xl border border-ink-700 bg-ink-900 px-4 py-2.5'>
-            <div className='truncate text-sm'>
-              <RunStatus run={run} starting={starting} />
-            </div>
-            <div className='flex shrink-0 gap-2'>
-              {running ? (
-                <Button variant='danger' onClick={stop} disabled={starting}>
-                  Stop
+          {/* Run panel: status + buttons, then the selected script's options. */}
+          <div className='flex max-h-[60%] shrink-0 flex-col rounded-xl border border-ink-700 bg-ink-900'>
+            <div className='flex items-center justify-between gap-3 px-4 py-2.5'>
+              <div className='truncate text-sm'>
+                <RunStatus run={run} starting={starting} />
+              </div>
+              <div className='flex shrink-0 gap-2'>
+                {running ? (
+                  <Button variant='danger' onClick={stop} disabled={starting}>
+                    Stop
+                  </Button>
+                ) : (
+                  <Button
+                    variant='primary'
+                    onClick={() => void start()}
+                    disabled={!selected || downloading || !info || hasOptionErrors}
+                    title={hasOptionErrors ? 'Fix the highlighted options first' : undefined}
+                  >
+                    Run {selected ?? ''}
+                  </Button>
+                )}
+                <Button variant='ghost' onClick={() => setOutput([])} disabled={output.length === 0}>
+                  Clear
                 </Button>
-              ) : (
-                <Button variant='primary' onClick={() => void start()} disabled={!selected || downloading}>
-                  Run {selected ?? ''}
-                </Button>
-              )}
-              <Button variant='ghost' onClick={() => setOutput([])} disabled={output.length === 0}>
-                Clear
-              </Button>
+              </div>
             </div>
+            {selected && (
+              <ScriptOptions
+                name={selected}
+                info={info}
+                values={values}
+                errors={optionErrors}
+                disabled={running || downloading}
+                onChange={changeValue}
+                onReset={resetValues}
+              />
+            )}
           </div>
 
           <div className='min-h-0 flex-1 overflow-auto rounded-xl border border-ink-700 bg-ink-900 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-all'>

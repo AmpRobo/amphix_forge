@@ -21,6 +21,7 @@ export const IpcChannel = {
   ProvisionChooseDir: 'provision:choose-dir',
   ProvisionOpenDir: 'provision:open-dir',
   ProvisionList: 'provision:list',
+  ProvisionDescribe: 'provision:describe',
   ProvisionRun: 'provision:run',
   ProvisionStop: 'provision:stop',
   ProvisionDownload: 'provision:download',
@@ -151,6 +152,46 @@ export interface ProvisionListResult {
   message?: string
 }
 
+/**
+ * A configurable value declared in a script's header comment, e.g.
+ *
+ *     # @option PORT select:/dev/ttyUSB0|/dev/ttyACM0 "Serial port" /dev/ttyUSB0 -- Controller port
+ *
+ * The chosen value reaches the script as the environment variable `NAME`.
+ */
+export type ProvisionOptionType = 'string' | 'number' | 'bool' | 'select'
+
+export interface ProvisionOption {
+  /** Environment variable name. */
+  name: string
+  type: ProvisionOptionType
+  label: string
+  /** Always a string; bools are `'true'` / `'false'`. */
+  default: string
+  help?: string
+  /** `select` only. */
+  choices?: string[]
+  /** `number` only. */
+  min?: number
+  max?: number
+}
+
+/** What a script's header comment declares. See `shared/scriptHeader.ts` for the syntax. */
+export interface ProvisionScriptInfo {
+  ok: boolean
+  /** From `# @title`, if present. */
+  title?: string
+  /** `# @description` lines joined with newlines. */
+  description?: string
+  options: ProvisionOption[]
+  /** Header lines that could not be parsed, with line numbers. */
+  warnings: string[]
+  message?: string
+}
+
+/** Option values keyed by option name. */
+export type ProvisionValues = Record<string, string>
+
 export interface ProvisionRunResult {
   ok: boolean
   runId?: number
@@ -242,8 +283,13 @@ export interface AmphixApi {
     chooseDir(current?: string): Promise<string | undefined>
     openDir(dir: string): Promise<void>
     list(dir: string): Promise<ProvisionListResult>
-    /** Run `<dir>/<name>` with bash. Only one script runs at a time. */
-    run(dir: string, name: string): Promise<ProvisionRunResult>
+    /** Parse the header comment of `<dir>/<name>` for its title, description and options. */
+    describe(dir: string, name: string): Promise<ProvisionScriptInfo>
+    /**
+     * Run `<dir>/<name>` with bash, passing `values` as environment variables.
+     * Values are checked against the script's declared options. Only one script runs at a time.
+     */
+    run(dir: string, name: string, values?: ProvisionValues): Promise<ProvisionRunResult>
     stop(runId: number): Promise<void>
     /** Fetch a branch's file/folder from GitHub into `destDir`, overwriting existing files. */
     download(request: ProvisionDownloadRequest): Promise<ProvisionDownloadResult>

@@ -12,9 +12,12 @@ import {
   type ProvisionOutput,
   type ProvisionRunResult,
   type ProvisionScript,
+  type ProvisionScriptInfo,
+  type ProvisionValues,
 } from '../../shared/ipc'
 import { downloadFromGitHub, parseGitHubSource } from './github'
 import { createLogger } from './logger'
+import { HEADER_MAX_BYTES, parseScriptHeader, resolveValues } from '../../shared/scriptHeader'
 
 const log = createLogger('provision')
 
@@ -83,6 +86,25 @@ async function resolveScript(dir: string, name: string): Promise<string> {
   return full
 }
 
+async function readHeader(script: string): Promise<ProvisionScriptInfo> {
+  const handle = await fs.open(script, 'r')
+  try {
+    const buffer = Buffer.alloc(HEADER_MAX_BYTES)
+    const { bytesRead } = await handle.read(buffer, 0, HEADER_MAX_BYTES, 0)
+    return parseScriptHeader(buffer.subarray(0, bytesRead).toString('utf8'))
+  } finally {
+    await handle.close()
+  }
+}
+
+async function describeScript(dir: string, name: string): Promise<ProvisionScriptInfo> {
+  try {
+    return await readHeader(await resolveScript(dir, name))
+  } catch (err) {
+    return { ok: false, options: [], warnings: [], message: (err as Error).message }
+  }
+}
+
 async function download(req: ProvisionDownloadRequest): Promise<ProvisionDownloadResult> {
   if (active) return { ok: false, message: `${active.name} is still running` }
   if (downloading) return { ok: false, message: 'A download is already in progress' }
@@ -107,13 +129,18 @@ async function download(req: ProvisionDownloadRequest): Promise<ProvisionDownloa
   }
 }
 
-async function runScript(dir: string, name: string): Promise<ProvisionRunResult> {
+async function runScript(dir: string, name: string, values?: ProvisionValues): Promise<ProvisionRunResult> {
   if (active) return { ok: false, message: `${active.name} is still running` }
   if (downloading) return { ok: false, message: 'Wait for the download to finish' }
 
   let script: string
+  let optionEnv: ProvisionValues
   try {
     script = await resolveScript(dir, name)
+    // Re-read the header so values are checked against the script as it is now.
+    const { env, errors } = resolveValues((await readHeader(script)).options, values)
+    if (errors.length) return { ok: false, message: `Invalid options:\n  ${errors.join('\n  ')}` }
+    optionEnv = env
   } catch (err) {
     return { ok: false, message: (err as Error).message }
   }
@@ -122,13 +149,14 @@ async function runScript(dir: string, name: string): Promise<ProvisionRunResult>
   const startedAt = Date.now()
   const child = spawn('bash', [script], {
     cwd: path.dirname(script),
-    env: { ...process.env, AMPHIX_PROVISION_DIR: path.dirname(script) },
+    env: { ...process.env, ...optionEnv, AMPHIX_PROVISION_DIR: path.dirname(script) },
     stdio: ['ignore', 'pipe', 'pipe'],
     // Own process group on POSIX so Stop also reaches the script's children.
     detached: process.platform !== 'win32',
   })
   active = { id, name, child, startedAt }
-  log.info(`Running ${script}`)
+  const optionSummary = Object.entries(optionEnv).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ')
+  log.info(`Running ${script}${optionSummary ? ` with ${optionSummary}` : ''}`)
 
   const forward = (stream: ProvisionOutput['stream']) => (chunk: Buffer) =>
     broadcast(IpcChannel.ProvisionOutput, { runId: id, stream, data: chunk.toString('utf8') } satisfies ProvisionOutput)
@@ -211,7 +239,10 @@ export function registerProvisionHandlers() {
   })
 
   ipcMain.handle(IpcChannel.ProvisionList, (_e, dir: string) => listScripts(dir))
-  ipcMain.handle(IpcChannel.ProvisionRun, (_e, dir: string, name: string) => runScript(dir, name))
+  ipcMain.handle(IpcChannel.ProvisionDescribe, (_e, dir: string, name: string) => describeScript(dir, name))
+  ipcMain.handle(IpcChannel.ProvisionRun, (_e, dir: string, name: string, values?: ProvisionValues) =>
+    runScript(dir, name, values),
+  )
   ipcMain.handle(IpcChannel.ProvisionStop, (_e, runId: number) => stopRun(runId))
   ipcMain.handle(IpcChannel.ProvisionDownload, (_e, req: ProvisionDownloadRequest) => download(req))
 }

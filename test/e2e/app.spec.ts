@@ -86,3 +86,51 @@ test('shows the GitHub download panel and reports invalid sources', async () => 
   await page.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(page.getByText(/Download failed: Not a github\.com URL/)).toBeVisible()
 })
+
+test('builds an options form from the script header and passes values as env', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amphix-provision-'))
+  fs.writeFileSync(
+    path.join(dir, 'flash.sh'),
+    [
+      '#!/usr/bin/env bash',
+      '# @title       Flash controller firmware',
+      '# @description Flashes the motor controller over serial.',
+      '# @option PORT    select:/dev/ttyUSB0|/dev/ttyACM0  "Serial port"  /dev/ttyUSB0',
+      '# @option BAUD    number:9600..921600  "Baud rate"  115200 -- Must match the bootloader',
+      '# @option VERIFY  bool    "Verify after flashing"  true',
+      '# @option HOST    string  "Robot host"  "robot 1.local"',
+      'echo "port=$PORT baud=$BAUD verify=$VERIFY host=$HOST"',
+      '',
+    ].join('\n'),
+  )
+
+  // Leave the GitHub panel from the previous test closed.
+  if (await page.getByLabel('Repository').isVisible()) await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+  await page.evaluate((d) => localStorage.setItem('amphix.provision.dir', d), dir)
+  await page.reload()
+  await page.getByRole('button', { name: 'Provision' }).click()
+
+  await expect(page.getByText('Flash controller firmware')).toBeVisible()
+  await expect(page.getByText('Flashes the motor controller over serial.')).toBeVisible()
+  await expect(page.getByLabel('Serial port')).toHaveValue('/dev/ttyUSB0')
+  await expect(page.getByLabel('Robot host')).toHaveValue('robot 1.local')
+
+  // Out-of-range number blocks Run.
+  await page.getByLabel('Baud rate').fill('10')
+  await expect(page.getByText('must be ≥ 9600')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run flash.sh' })).toBeDisabled()
+
+  await page.getByLabel('Baud rate').fill('921600')
+  await page.getByLabel('Serial port').selectOption('/dev/ttyACM0')
+  await page.getByLabel('Verify after flashing').uncheck()
+  await page.getByRole('button', { name: 'Run flash.sh' }).click()
+  await expect(page.getByText('port=/dev/ttyACM0 baud=921600 verify=false host=robot 1.local')).toBeVisible({ timeout: 5_000 })
+  await expect(page.getByText(/flash\.sh finished in/)).toBeVisible()
+
+  // Values are remembered per script.
+  await page.reload()
+  await page.getByRole('button', { name: 'Provision' }).click()
+  await expect(page.getByLabel('Serial port')).toHaveValue('/dev/ttyACM0')
+  await expect(page.getByLabel('Baud rate')).toHaveValue('921600')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
