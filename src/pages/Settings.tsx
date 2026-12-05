@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo, UpdateAvailability, UpdateProgress } from '@shared/ipc'
 import { Button, Card } from '@/components/ui'
+import { LANGUAGES, useI18n, type Lang, type MessageKey, type Params } from '@/i18n'
+
+/** A status message kept untranslated so it follows language changes. */
+type Msg = { key: MessageKey; params?: Params }
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -14,7 +18,8 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 function Updater() {
-  const [status, setStatus] = useState<string>('Idle')
+  const { t } = useI18n()
+  const [status, setStatus] = useState<Msg>({ key: 'updater.idle' })
   const [available, setAvailable] = useState<UpdateAvailability>()
   const [progress, setProgress] = useState<UpdateProgress>()
   const [downloaded, setDownloaded] = useState(false)
@@ -24,13 +29,13 @@ function Updater() {
     const offs = [
       window.amphix.updater.onAvailable((info) => {
         setAvailable(info)
-        setStatus(info.update ? `v${info.newVersion} available` : 'You are on the latest version')
+        setStatus(info.update ? { key: 'updater.available', params: { version: info.newVersion } } : { key: 'updater.latest' })
       }),
       window.amphix.updater.onProgress(setProgress),
-      window.amphix.updater.onError((message) => setStatus(`Error: ${message}`)),
+      window.amphix.updater.onError((message) => setStatus({ key: 'updater.error', params: { message } })),
       window.amphix.updater.onDownloaded(() => {
         setDownloaded(true)
-        setStatus('Update downloaded — restart to install')
+        setStatus({ key: 'updater.downloaded' })
       }),
     ]
     return () => offs.forEach((off) => off())
@@ -40,13 +45,13 @@ function Updater() {
     setChecking(true)
     const result = await window.amphix.updater.check()
     setChecking(false)
-    if (!result.ok) setStatus(result.message ?? 'Update check failed')
-    else setStatus('Checking…')
+    if (!result.ok) setStatus(result.message ? { key: 'updater.error', params: { message: result.message } } : { key: 'updater.checkFailed' })
+    else setStatus({ key: 'updater.checking' })
   }
 
   return (
-    <Card title='Updates'>
-      <p className='mb-3 text-sm text-ink-200'>{status}</p>
+    <Card title={t('updater.title')}>
+      <p className='mb-3 text-sm text-ink-200'>{t(status.key, status.params)}</p>
       {progress && !downloaded && (
         <div className='mb-3 h-1.5 overflow-hidden rounded-full bg-ink-800'>
           <div className='h-full bg-accent transition-all' style={{ width: `${progress.percent}%` }} />
@@ -54,16 +59,16 @@ function Updater() {
       )}
       <div className='flex gap-2'>
         <Button onClick={check} disabled={checking}>
-          {checking ? 'Checking…' : 'Check for updates'}
+          {checking ? t('updater.checking') : t('updater.check')}
         </Button>
         {available?.update && !downloaded && (
           <Button variant='primary' onClick={() => window.amphix.updater.download()}>
-            Download
+            {t('updater.download')}
           </Button>
         )}
         {downloaded && (
           <Button variant='primary' onClick={() => window.amphix.updater.install()}>
-            Restart &amp; install
+            {t('updater.install')}
           </Button>
         )}
       </div>
@@ -71,26 +76,51 @@ function Updater() {
   )
 }
 
+function LanguagePicker() {
+  const { t, lang, setLang } = useI18n()
+  return (
+    <Card title={t('settings.language')}>
+      <div className='flex items-center justify-between gap-4'>
+        <span className='text-sm text-ink-400'>{t('settings.languageHint')}</span>
+        <select
+          value={lang}
+          onChange={(e) => setLang(e.target.value as Lang)}
+          aria-label={t('settings.language')}
+          className='rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-sm'
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </Card>
+  )
+}
+
 export function Settings({ info }: { info?: AppInfo }) {
+  const { t } = useI18n()
   return (
     <div className='flex max-w-3xl flex-col gap-4'>
       <header>
-        <h1 className='text-lg font-semibold'>Settings</h1>
-        <p className='text-sm text-ink-400'>Application and runtime information.</p>
+        <h1 className='text-lg font-semibold'>{t('settings.title')}</h1>
+        <p className='text-sm text-ink-400'>{t('settings.subtitle')}</p>
       </header>
-      <Card title='About'>
+      <LanguagePicker />
+      <Card title={t('settings.about')}>
         {info ? (
           <div className='divide-y divide-ink-800'>
-            <Row label='Application' value={`${info.name} ${info.version}`} />
-            <Row label='Build' value={info.isPackaged ? 'packaged' : 'development'} />
-            <Row label='Platform' value={`${info.platform} / ${info.arch}`} />
+            <Row label={t('settings.application')} value={`${info.name} ${info.version}`} />
+            <Row label={t('settings.build')} value={info.isPackaged ? t('settings.packaged') : t('settings.development')} />
+            <Row label={t('settings.platform')} value={`${info.platform} / ${info.arch}`} />
             <Row label='Electron' value={info.versions.electron} />
             <Row label='Chromium' value={info.versions.chrome} />
             <Row label='Node.js' value={info.versions.node} />
-            <Row label='User data' value={info.userDataPath} />
+            <Row label={t('settings.userData')} value={info.userDataPath} />
           </div>
         ) : (
-          <p className='text-sm text-ink-400'>Loading…</p>
+          <p className='text-sm text-ink-400'>{t('common.loading')}</p>
         )}
       </Card>
       <Updater />

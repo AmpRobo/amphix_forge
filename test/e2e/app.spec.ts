@@ -134,3 +134,21 @@ test('builds an options form from the script header and passes values as env', a
   await expect(page.getByLabel('Baud rate')).toHaveValue('921600')
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('switches the interface language and remembers it', async () => {
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const picker = page.getByLabel('Language')
+  await expect(picker).toHaveValue('en')
+
+  await picker.selectOption('ja')
+  await expect(page.getByRole('button', { name: 'ダッシュボード' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.lang)).toBe('ja')
+
+  await page.reload()
+  await page.getByRole('button', { name: '設定' }).click()
+  await page.getByLabel('言語').selectOption('zh')
+  await expect(page.getByRole('button', { name: '仪表盘' })).toBeVisible()
+
+  await page.getByLabel('语言').selectOption('en')
+  await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible()
+})

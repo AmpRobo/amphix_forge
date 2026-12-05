@@ -1,18 +1,20 @@
 import { Button, Card, ConnectionBadge } from '@/components/ui'
+import { useI18n } from '@/i18n'
 import { useRobots } from '@/state/robots'
 
 export function Robots({ onOpenDashboard }: { onOpenDashboard: () => void }) {
   const { robots, select, connect, disconnect } = useRobots()
+  const { t } = useI18n()
 
   return (
     <div className='flex flex-col gap-4'>
       <header className='flex items-center justify-between'>
         <div>
-          <h1 className='text-lg font-semibold'>Vehicles</h1>
-          <p className='text-sm text-ink-400'>Registered devices and their transport links.</p>
+          <h1 className='text-lg font-semibold'>{t('robots.title')}</h1>
+          <p className='text-sm text-ink-400'>{t('robots.subtitle')}</p>
         </div>
-        <Button disabled title='Coming soon: serial / TCP / ROS 2 discovery'>
-          + Add robot
+        <Button disabled title={t('robots.addSoon')}>
+          {t('robots.add')}
         </Button>
       </header>
 
@@ -20,11 +22,11 @@ export function Robots({ onOpenDashboard }: { onOpenDashboard: () => void }) {
         <table className='w-full text-left text-sm'>
           <thead className='text-[11px] uppercase tracking-[0.14em] text-ink-400'>
             <tr>
-              <th className='pb-2 font-semibold'>Name</th>
-              <th className='pb-2 font-semibold'>Model</th>
-              <th className='pb-2 font-semibold'>Transport</th>
-              <th className='pb-2 font-semibold'>Address</th>
-              <th className='pb-2 font-semibold'>Status</th>
+              <th className='pb-2 font-semibold'>{t('robots.col.name')}</th>
+              <th className='pb-2 font-semibold'>{t('robots.col.model')}</th>
+              <th className='pb-2 font-semibold'>{t('robots.col.transport')}</th>
+              <th className='pb-2 font-semibold'>{t('robots.col.address')}</th>
+              <th className='pb-2 font-semibold'>{t('robots.col.status')}</th>
               <th className='pb-2' />
             </tr>
           </thead>
@@ -49,13 +51,13 @@ export function Robots({ onOpenDashboard }: { onOpenDashboard: () => void }) {
                         onOpenDashboard()
                       }}
                     >
-                      Open
+                      {t('robots.open')}
                     </Button>
                     {state === 'connected' ? (
-                      <Button onClick={() => disconnect(d.id)}>Disconnect</Button>
+                      <Button onClick={() => disconnect(d.id)}>{t('common.disconnect')}</Button>
                     ) : (
                       <Button variant='primary' disabled={state === 'connecting'} onClick={() => connect(d.id)}>
-                        {state === 'connecting' ? 'Connecting…' : 'Connect'}
+                        {state === 'connecting' ? t('common.connecting') : t('common.connect')}
                       </Button>
                     )}
                   </div>

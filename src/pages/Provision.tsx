@@ -8,9 +8,10 @@ import type {
   ProvisionScriptInfo,
   ProvisionValues,
 } from '@shared/ipc'
-import { checkValue } from '@shared/scriptHeader'
+import { checkIssue } from '@shared/scriptHeader'
 import { FolderIcon, ScriptIcon, UpIcon } from '@/components/icons'
 import { Button, Card, cx } from '@/components/ui'
+import { useI18n } from '@/i18n'
 
 const DIR_STORAGE_KEY = 'amphix.provision.dir'
 const GITHUB_STORAGE_KEY = 'amphix.provision.github'
@@ -29,15 +30,16 @@ function formatSize(bytes: number) {
 }
 
 function RunStatus({ run, starting }: { run?: Run; starting: boolean }) {
-  if (starting) return <span className='text-warn'>Starting…</span>
-  if (!run) return <span className='text-ink-400'>Idle</span>
-  if (!run.exit) return <span className='animate-pulse text-warn'>Running {run.name}</span>
+  const { t } = useI18n()
+  if (starting) return <span className='text-warn'>{t('run.starting')}</span>
+  if (!run) return <span className='text-ink-400'>{t('run.idle')}</span>
+  if (!run.exit) return <span className='animate-pulse text-warn'>{t('run.running', { name: run.name })}</span>
   const { code, signal, durationMs } = run.exit
   const secs = (durationMs / 1000).toFixed(1)
-  if (code === 0) return <span className='text-ok'>{run.name} finished in {secs}s</span>
+  if (code === 0) return <span className='text-ok'>{t('run.finished', { name: run.name, secs })}</span>
   return (
     <span className='text-danger'>
-      {run.name} {signal ? `stopped (${signal})` : `failed with exit code ${code ?? '?'}`} after {secs}s
+      {signal ? t('run.stopped', { name: run.name, signal, secs }) : t('run.failed', { name: run.name, code: code ?? '?', secs })}
     </span>
   )
 }
@@ -83,6 +85,7 @@ function GitHubDownload({
   onProgress: (line: string, stream?: ProvisionOutput['stream']) => void
   onDone: () => void
 }) {
+  const { t } = useI18n()
   const [form, setForm] = useState<GitHubForm>(loadGitHubForm)
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
@@ -112,8 +115,8 @@ function GitHubDownload({
     onStart()
     try {
       const result = await window.amphix.provision.download({ ...form, destDir: dir, token: token || undefined })
-      if (result.ok) onProgress(`Done: ${result.files?.length ?? 0} file(s) from commit ${result.commit?.slice(0, 7)}\n`)
-      else onProgress(`Download failed: ${result.message ?? 'unknown error'}\n`, 'stderr')
+      if (result.ok) onProgress(`${t('github.done', { count: result.files?.length ?? 0, commit: result.commit?.slice(0, 7) })}\n`)
+      else onProgress(`${t('github.failed', { message: result.message ?? t('github.unknownError') })}\n`, 'stderr')
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -122,37 +125,47 @@ function GitHubDownload({
   }
 
   return (
-    <Card title='Download from GitHub'>
+    <Card title={t('github.title')}>
       <form onSubmit={submit} className='grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] items-start gap-3'>
         <Field
-          label='Repository'
-          placeholder='owner/repo or https://github.com/owner/repo'
+          label={t('github.repo')}
+          placeholder={t('github.repoPlaceholder')}
           value={form.url}
           onChange={set('url')}
           disabled={busy}
           required
         />
-        <Field label='Branch' placeholder='default branch' value={form.ref} onChange={set('ref')} disabled={busy} hint='Branch, tag or commit' />
-        <Field label='Path in repo' placeholder='whole repo → <repo>/' value={form.path} onChange={set('path')} disabled={busy} hint='Folder or single file' />
         <Field
-          label='Token'
+          label={t('github.branch')}
+          placeholder={t('github.branchPlaceholder')}
+          value={form.ref}
+          onChange={set('ref')}
+          disabled={busy}
+          hint={t('github.branchHint')}
+        />
+        <Field
+          label={t('github.path')}
+          placeholder={t('github.pathPlaceholder')}
+          value={form.path}
+          onChange={set('path')}
+          disabled={busy}
+          hint={t('github.pathHint')}
+        />
+        <Field
+          label={t('github.token')}
           type='password'
-          placeholder='optional'
+          placeholder={t('github.tokenPlaceholder')}
           value={token}
           onChange={(e) => setToken(e.target.value)}
           disabled={busy}
           autoComplete='off'
-          hint='Private repos only'
+          hint={t('github.tokenHint')}
         />
         <Button type='submit' variant='primary' className='mt-[18px]' disabled={busy || disabled || !dir || !form.url.trim()}>
-          {busy ? 'Downloading…' : 'Download'}
+          {busy ? t('github.downloading') : t('github.download')}
         </Button>
       </form>
-      <p className='mt-2 text-[11px] text-ink-400'>
-        Files are written into the current folder, overwriting files with the same name. With a path, that folder's contents (or
-        that file) go directly into it, keeping sub-folders; with no path the whole repository goes into a sub-folder named after
-        the repo.
-      </p>
+      <p className='mt-2 text-[11px] text-ink-400'>{t('github.help')}</p>
     </Card>
   )
 }
@@ -185,7 +198,7 @@ function initialValues(options: ProvisionOption[], saved: ProvisionValues): Prov
   const values: ProvisionValues = {}
   for (const o of options) {
     const prev = saved[o.name]
-    values[o.name] = prev !== undefined && !checkValue(o, prev) ? prev : o.default
+    values[o.name] = prev !== undefined && !checkIssue(o, prev) ? prev : o.default
   }
   return values
 }
@@ -295,18 +308,19 @@ function ScriptOptions({
   onChange: (name: string, value: string) => void
   onReset: () => void
 }) {
+  const { t, rich } = useI18n()
   const hasOptions = !!info?.options.length
   return (
-    <section aria-label='Script options' className='min-h-0 overflow-auto border-t border-ink-800 px-4 py-3'>
+    <section aria-label={t('options.label')} className='min-h-0 overflow-auto border-t border-ink-800 px-4 py-3'>
       <header className='mb-2 flex items-center justify-between gap-3'>
         <h2 className='truncate text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-400'>{info?.title ?? name}</h2>
         {hasOptions && (
           <Button variant='ghost' className='shrink-0 px-2 py-0.5 text-xs' onClick={onReset} disabled={disabled}>
-            Reset to defaults
+            {t('options.reset')}
           </Button>
         )}
       </header>
-      {!info && <p className='text-sm text-ink-400'>Reading script header…</p>}
+      {!info && <p className='text-sm text-ink-400'>{t('options.reading')}</p>}
       {info && !info.ok && <p className='text-sm text-danger'>{info.message}</p>}
       {info?.description && <p className='mb-3 whitespace-pre-line text-sm text-ink-200'>{info.description}</p>}
       {hasOptions && (
@@ -325,8 +339,10 @@ function ScriptOptions({
       )}
       {info?.ok && !hasOptions && !info.description && (
         <p className='text-xs text-ink-400'>
-          No options. Add <code className='text-ink-200'># @description …</code> and{' '}
-          <code className='text-ink-200'># @option NAME TYPE "Label" DEFAULT</code> lines to the top of the script to get a form here.
+          {rich('options.none', {
+            description: <code className='text-ink-200'># @description …</code>,
+            option: <code className='text-ink-200'># @option NAME TYPE "Label" DEFAULT</code>,
+          })}
         </p>
       )}
       {info?.warnings.length ? (
@@ -343,6 +359,7 @@ function ScriptOptions({
 // ---------------------------------------------------------------- page
 
 export function Provision() {
+  const { t, rich } = useI18n()
   const [dir, setDir] = useState<string>(() => localStorage.getItem(DIR_STORAGE_KEY) ?? '')
   const [scripts, setScripts] = useState<ProvisionScript[]>([])
   const [folders, setFolders] = useState<ProvisionFolder[]>([])
@@ -368,8 +385,8 @@ export function Provision() {
 
   const optionErrors: Record<string, string> = {}
   for (const o of info?.options ?? []) {
-    const error = checkValue(o, values[o.name] ?? o.default)
-    if (error) optionErrors[o.name] = error
+    const issue = checkIssue(o, values[o.name] ?? o.default)
+    if (issue) optionErrors[o.name] = t(`check.${issue.code}`, { ...issue })
   }
   const hasOptionErrors = Object.keys(optionErrors).length > 0
 
@@ -477,7 +494,7 @@ export function Provision() {
       setRun({ id: result.runId, name, startedAt: Date.now(), exit: early })
     } else {
       runIdRef.current = undefined
-      appendLocal(`${result.message ?? 'Could not start script'}\n`, 'stderr')
+      appendLocal(`${result.message ?? t('provision.couldNotStart')}\n`, 'stderr')
     }
   }
 
@@ -505,12 +522,15 @@ export function Provision() {
     <div className='flex h-full flex-col gap-4'>
       <header className='flex items-center justify-between gap-4'>
         <div className='min-w-0'>
-          <h1 className='text-lg font-semibold'>Provision</h1>
+          <h1 className='text-lg font-semibold'>{t('provision.title')}</h1>
           <p className='truncate text-sm text-ink-400'>
-            Run shell scripts from{' '}
-            <span className='font-mono text-xs text-ink-200' title={dir}>
-              {dir || '…'}
-            </span>
+            {rich('provision.subtitle', {
+              dir: (
+                <span className='font-mono text-xs text-ink-200' title={dir}>
+                  {dir || '…'}
+                </span>
+              ),
+            })}
           </p>
         </div>
         <div className='flex shrink-0 gap-2'>
@@ -518,10 +538,10 @@ export function Provision() {
             GitHub
           </Button>
           <Button onClick={choose} disabled={running || downloading}>
-            Choose folder
+            {t('provision.chooseFolder')}
           </Button>
           <Button variant='ghost' onClick={() => window.amphix.provision.openDir(dir)} disabled={!dir}>
-            Open
+            {t('provision.open')}
           </Button>
           <Button
             variant='ghost'
@@ -531,7 +551,7 @@ export function Provision() {
             }}
             disabled={!dir}
           >
-            Refresh
+            {t('provision.refresh')}
           </Button>
         </div>
       </header>
@@ -548,7 +568,7 @@ export function Provision() {
 
       <div className='grid min-h-0 flex-1 grid-cols-[280px_1fr] gap-4'>
         <Card
-          title={`Folders (${folders.length}) · Scripts (${scripts.length})`}
+          title={t('provision.listTitle', { folders: folders.length, scripts: scripts.length })}
           className='flex min-h-0 flex-col [&>div]:min-h-0 [&>div]:flex-1 [&>div]:overflow-auto [&>div]:p-2'
         >
           {listError && <p className='p-2 text-sm text-danger'>{listError}</p>}
@@ -580,7 +600,7 @@ export function Provision() {
               </li>
             ))}
             {!listError && folders.length === 0 && scripts.length === 0 && (
-              <li className='p-2 text-sm text-ink-400'>This folder is empty (no sub-folders or .sh files).</li>
+              <li className='p-2 text-sm text-ink-400'>{t('provision.emptyFolder')}</li>
             )}
             {scripts.map((s) => {
               const active = s.name === selected
@@ -618,20 +638,20 @@ export function Provision() {
               <div className='flex shrink-0 gap-2'>
                 {running ? (
                   <Button variant='danger' onClick={stop} disabled={starting}>
-                    Stop
+                    {t('provision.stop')}
                   </Button>
                 ) : (
                   <Button
                     variant='primary'
                     onClick={() => void start()}
                     disabled={!selected || downloading || !info || hasOptionErrors}
-                    title={hasOptionErrors ? 'Fix the highlighted options first' : undefined}
+                    title={hasOptionErrors ? t('provision.fixOptions') : undefined}
                   >
-                    Run {selected ?? ''}
+                    {selected ? t('provision.run', { name: selected }) : t('provision.runNoScript')}
                   </Button>
                 )}
                 <Button variant='ghost' onClick={() => setOutput([])} disabled={output.length === 0}>
-                  Clear
+                  {t('provision.clear')}
                 </Button>
               </div>
             </div>
@@ -649,7 +669,7 @@ export function Provision() {
           </div>
 
           <div className='min-h-0 flex-1 overflow-auto rounded-xl border border-ink-700 bg-ink-900 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-all'>
-            {output.length === 0 && <div className='text-ink-400'>Script output appears here.</div>}
+            {output.length === 0 && <div className='text-ink-400'>{t('provision.outputEmpty')}</div>}
             {output.map((chunk, i) => (
               <span key={i} className={chunk.stream === 'stderr' ? 'text-danger' : 'text-ink-200'}>
                 {chunk.data}

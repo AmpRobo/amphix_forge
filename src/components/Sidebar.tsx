@@ -1,25 +1,27 @@
 import type { ReactNode } from 'react'
+import { useI18n, type MessageKey } from '@/i18n'
 import { cx } from './ui'
 import { DashboardIcon, LogoIcon, LogsIcon, ProvisionIcon, RobotIcon, SettingsIcon } from './icons'
 
 export type PageId = 'dashboard' | 'robots' | 'logs' | 'provision' | 'settings'
 
-const NAV: Array<{ id: PageId; label: string; icon: ReactNode }> = [
-  { id: 'dashboard', label: 'Dashboard', icon: <DashboardIcon /> },
-  { id: 'robots', label: 'Vehicles', icon: <RobotIcon /> },
-  { id: 'logs', label: 'Logs', icon: <LogsIcon /> },
-  { id: 'provision', label: 'Provision', icon: <ProvisionIcon /> },
-  { id: 'settings', label: 'Settings', icon: <SettingsIcon /> },
+const NAV: Array<{ id: PageId; label: MessageKey; icon: ReactNode }> = [
+  { id: 'dashboard', label: 'nav.dashboard', icon: <DashboardIcon /> },
+  { id: 'robots', label: 'nav.robots', icon: <RobotIcon /> },
+  { id: 'logs', label: 'nav.logs', icon: <LogsIcon /> },
+  { id: 'provision', label: 'nav.provision', icon: <ProvisionIcon /> },
+  { id: 'settings', label: 'nav.settings', icon: <SettingsIcon /> },
 ]
 
 export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (page: PageId) => void }) {
+  const { t } = useI18n()
   return (
     <nav className='flex w-56 shrink-0 flex-col border-r border-ink-800 bg-ink-900'>
       <div className='flex items-center gap-2.5 px-5 py-5'>
         <LogoIcon className='h-8 w-8 shrink-0 text-accent' />
         <div className='leading-tight'>
           <div className='text-sm font-semibold'>AmphiX Forge</div>
-          <div className='text-[11px] text-ink-400'>Robotics Toolkit</div>
+          <div className='text-[11px] text-ink-400'>{t('app.subtitle')}</div>
         </div>
       </div>
       <ul className='flex flex-col gap-0.5 px-3'>
@@ -36,7 +38,7 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (page:
                 )}
               >
                 <span className={active ? 'text-accent' : undefined}>{item.icon}</span>
-                {item.label}
+                {t(item.label)}
               </button>
             </li>
           )

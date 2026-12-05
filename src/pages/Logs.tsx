@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { LogEntry, LogLevel } from '@shared/ipc'
 import { Button, cx } from '@/components/ui'
+import { useI18n } from '@/i18n'
 
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error']
 const LEVEL_CLASS: Record<LogLevel, string> = {
@@ -14,6 +15,7 @@ export function Logs() {
   const [entries, setEntries] = useState<LogEntry[]>([])
   const [minLevel, setMinLevel] = useState<LogLevel>('debug')
   const bottom = useRef<HTMLDivElement>(null)
+  const { t, lang } = useI18n()
 
   useEffect(() => {
     let cancelled = false
@@ -35,8 +37,8 @@ export function Logs() {
     <div className='flex h-full flex-col gap-4'>
       <header className='flex items-center justify-between'>
         <div>
-          <h1 className='text-lg font-semibold'>Logs</h1>
-          <p className='text-sm text-ink-400'>Main-process events, streamed live.</p>
+          <h1 className='text-lg font-semibold'>{t('logs.title')}</h1>
+          <p className='text-sm text-ink-400'>{t('logs.subtitle')}</p>
         </div>
         <div className='flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-900 p-1'>
           {LEVELS.map((level) => (
@@ -53,10 +55,10 @@ export function Logs() {
       </header>
 
       <div className='min-h-0 flex-1 overflow-auto rounded-xl border border-ink-700 bg-ink-900 p-3 font-mono text-xs leading-6'>
-        {visible.length === 0 && <div className='text-ink-400'>No log entries yet.</div>}
+        {visible.length === 0 && <div className='text-ink-400'>{t('logs.empty')}</div>}
         {visible.map((e) => (
           <div key={e.id} className='grid grid-cols-[92px_56px_80px_1fr] gap-2'>
-            <span className='text-ink-600'>{new Date(e.timestamp).toLocaleTimeString()}</span>
+            <span className='text-ink-600'>{new Date(e.timestamp).toLocaleTimeString(lang)}</span>
             <span className={cx('uppercase', LEVEL_CLASS[e.level])}>{e.level}</span>
             <span className='text-ink-400'>{e.source}</span>
             <span className='text-ink-200'>{e.message}</span>

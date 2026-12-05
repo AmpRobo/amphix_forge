@@ -1,4 +1,5 @@
 import type { TelemetryFrame } from '@shared/ipc'
+import { useI18n } from '@/i18n'
 import { HISTORY_LENGTH } from '@/state/robots'
 
 /** Distinct hues for up to 6 joints, tuned for the dark surface. */
@@ -10,13 +11,14 @@ const RANGE = 180 // ±deg shown on the y axis
 
 /** Rolling line chart of joint positions over the telemetry history window. */
 export function JointChart({ history, jointNames }: { history: TelemetryFrame[]; jointNames: string[] }) {
+  const { t } = useI18n()
   const x = (i: number) => (i / (HISTORY_LENGTH - 1)) * W
   const y = (deg: number) => H / 2 - (Math.max(-RANGE, Math.min(RANGE, deg)) / RANGE) * (H / 2 - 4)
   const offset = HISTORY_LENGTH - history.length
 
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className='h-44 w-full' preserveAspectRatio='none' role='img' aria-label='Joint position history'>
+      <svg viewBox={`0 0 ${W} ${H}`} className='h-44 w-full' preserveAspectRatio='none' role='img' aria-label={t('dashboard.jointHistory')}>
         {[-90, 0, 90].map((deg) => (
           <line key={deg} x1={0} x2={W} y1={y(deg)} y2={y(deg)} stroke='#263140' strokeDasharray={deg === 0 ? undefined : '4 6'} vectorEffect='non-scaling-stroke' />
         ))}

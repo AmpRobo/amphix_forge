@@ -1,5 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import type { ConnectionState } from '@shared/ipc'
+import { useI18n, type MessageKey } from '@/i18n'
 
 export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ')
@@ -57,19 +58,20 @@ export function Button({
   )
 }
 
-const stateStyles: Record<ConnectionState, { dot: string; label: string }> = {
-  connected: { dot: 'bg-ok', label: 'Connected' },
-  connecting: { dot: 'bg-warn animate-pulse', label: 'Connecting' },
-  disconnected: { dot: 'bg-ink-600', label: 'Offline' },
-  error: { dot: 'bg-danger', label: 'Error' },
+const stateStyles: Record<ConnectionState, { dot: string; label: MessageKey }> = {
+  connected: { dot: 'bg-ok', label: 'conn.connected' },
+  connecting: { dot: 'bg-warn animate-pulse', label: 'conn.connecting' },
+  disconnected: { dot: 'bg-ink-600', label: 'conn.disconnected' },
+  error: { dot: 'bg-danger', label: 'conn.error' },
 }
 
 export function ConnectionBadge({ state }: { state: ConnectionState }) {
+  const { t } = useI18n()
   const s = stateStyles[state]
   return (
     <span className='inline-flex items-center gap-1.5 rounded-full border border-ink-700 bg-ink-850 px-2.5 py-0.5 text-xs text-ink-200'>
       <span className={cx('h-1.5 w-1.5 rounded-full', s.dot)} />
-      {s.label}
+      {t(s.label)}
     </span>
   )
 }

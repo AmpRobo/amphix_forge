@@ -174,25 +174,58 @@ export function parseScriptHeader(text: string): ProvisionScriptInfo {
   return info
 }
 
-/** Returns an error message, or `undefined` if `value` is acceptable for `option`. */
-export function checkValue(option: ProvisionOption, value: string): string | undefined {
-  if (value.includes('\0')) return 'must not contain NUL characters'
+/** Why a value is not acceptable for an option; structured so the UI can translate it. */
+export type CheckIssue =
+  | { code: 'nul' }
+  | { code: 'bool' }
+  | { code: 'choice'; choices: string }
+  | { code: 'nan'; value: string }
+  | { code: 'min'; limit: number }
+  | { code: 'max'; limit: number }
+
+/** Returns the problem with `value`, or `undefined` if it is acceptable for `option`. */
+export function checkIssue(option: ProvisionOption, value: string): CheckIssue | undefined {
+  if (value.includes('\0')) return { code: 'nul' }
   switch (option.type) {
     case 'string':
       return undefined
     case 'bool':
-      return value === 'true' || value === 'false' ? undefined : 'must be true or false'
+      return value === 'true' || value === 'false' ? undefined : { code: 'bool' }
     case 'select':
-      return option.choices?.includes(value) ? undefined : `must be one of ${option.choices?.join(', ')}`
+      return option.choices?.includes(value) ? undefined : { code: 'choice', choices: option.choices?.join(', ') ?? '' }
     case 'number': {
       if (value.trim() === '') return undefined // empty = not set
       const n = Number(value)
-      if (!Number.isFinite(n)) return `"${value}" is not a number`
-      if (option.min !== undefined && n < option.min) return `must be ≥ ${option.min}`
-      if (option.max !== undefined && n > option.max) return `must be ≤ ${option.max}`
+      if (!Number.isFinite(n)) return { code: 'nan', value }
+      if (option.min !== undefined && n < option.min) return { code: 'min', limit: option.min }
+      if (option.max !== undefined && n > option.max) return { code: 'max', limit: option.max }
       return undefined
     }
   }
+}
+
+/** English text for a check issue (used in main-process messages and header warnings). */
+export function formatIssue(issue: CheckIssue): string {
+  switch (issue.code) {
+    case 'nul':
+      return 'must not contain NUL characters'
+    case 'bool':
+      return 'must be true or false'
+    case 'choice':
+      return `must be one of ${issue.choices}`
+    case 'nan':
+      return `"${issue.value}" is not a number`
+    case 'min':
+      return `must be ≥ ${issue.limit}`
+    case 'max':
+      return `must be ≤ ${issue.limit}`
+  }
+}
+
+/** Returns an error message, or `undefined` if `value` is acceptable for `option`. */
+export function checkValue(option: ProvisionOption, value: string): string | undefined {
+  const issue = checkIssue(option, value)
+  return issue && formatIssue(issue)
 }
 
 /**
