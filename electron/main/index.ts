@@ -32,6 +32,9 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
   : RENDERER_DIST
 
 app.setName('AmphiX Forge')
+// Keep the display name, but store user data under a lowercase, space-free folder
+// (e.g. ~/.config/amphix-forge on Linux).
+app.setPath('userData', path.join(app.getPath('appData'), 'amphix-forge'))
 
 // Disable GPU acceleration for Windows 7
 if (process.platform === 'win32' && os.release().startsWith('6.1')) app.disableHardwareAcceleration()
