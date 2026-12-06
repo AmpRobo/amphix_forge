@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "allowSyntheticDefaultImports": true
   },
-  "include": ["electron", "shared", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "test", "package.json"]
+  "include": ["electron", "backend", "server", "shared", "vite.config.ts", "vite.server.config.ts", "vitest.config.ts", "playwright.config.ts", "test", "package.json"]
 }

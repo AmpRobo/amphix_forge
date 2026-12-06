@@ -3,7 +3,7 @@ import type { ProgressInfo, UpdateInfo } from 'electron-updater'
 // electron-updater is CJS-only: import the default export and read `autoUpdater` from it.
 import updater from 'electron-updater'
 import { IpcChannel, type UpdateAvailability, type UpdateCheckResult } from '../../shared/ipc'
-import { createLogger } from './logger'
+import { createLogger } from '../../backend/logger'
 
 const log = createLogger('updater')
 const autoUpdater = updater.autoUpdater

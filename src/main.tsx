@@ -1,3 +1,5 @@
+// Must come first: installs `window.amphix` when running in a browser.
+import './platform'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'

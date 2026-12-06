@@ -9,9 +9,11 @@ import type {
   ProvisionValues,
 } from '@shared/ipc'
 import { checkIssue } from '@shared/scriptHeader'
+import { FolderPicker } from '@/components/FolderPicker'
 import { FolderIcon, ScriptIcon, UpIcon } from '@/components/icons'
 import { Button, Card, cx } from '@/components/ui'
 import { useI18n } from '@/i18n'
+import { isWeb } from '@/platform'
 
 const DIR_STORAGE_KEY = 'amphix.provision.dir'
 const GITHUB_STORAGE_KEY = 'amphix.provision.github'
@@ -370,6 +372,7 @@ export function Provision() {
   const [starting, setStarting] = useState(false)
   const [output, setOutput] = useState<ProvisionOutput[]>([])
   const [showGitHub, setShowGitHub] = useState(false)
+  const [picking, setPicking] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [info, setInfo] = useState<ProvisionScriptInfo>()
   const [values, setValues] = useState<ProvisionValues>({})
@@ -458,6 +461,11 @@ export function Provision() {
   }, [output.length])
 
   const choose = async () => {
+    // No native folder picker in a browser: browse the server's folders instead.
+    if (isWeb) {
+      setPicking(true)
+      return
+    }
     const picked = await window.amphix.provision.chooseDir(dir)
     if (picked) setDir(picked)
   }
@@ -540,9 +548,12 @@ export function Provision() {
           <Button onClick={choose} disabled={running || downloading}>
             {t('provision.chooseFolder')}
           </Button>
-          <Button variant='ghost' onClick={() => window.amphix.provision.openDir(dir)} disabled={!dir}>
-            {t('provision.open')}
-          </Button>
+          {/* Opens the system file manager, which only makes sense on the desktop. */}
+          {!isWeb && (
+            <Button variant='ghost' onClick={() => window.amphix.provision.openDir(dir)} disabled={!dir}>
+              {t('provision.open')}
+            </Button>
+          )}
           <Button
             variant='ghost'
             onClick={() => {
@@ -555,6 +566,17 @@ export function Provision() {
           </Button>
         </div>
       </header>
+
+      {picking && (
+        <FolderPicker
+          initialDir={dir}
+          onSelect={(picked) => {
+            setPicking(false)
+            setDir(picked)
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
 
       {showGitHub && (
         <GitHubDownload

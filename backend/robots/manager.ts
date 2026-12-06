@@ -1,4 +1,3 @@
-import { BrowserWindow } from 'electron'
 import {
   IpcChannel,
   type CommandResult,
@@ -6,7 +5,8 @@ import {
   type RobotCommand,
   type RobotDescriptor,
   type RobotStatus,
-} from '../../../shared/ipc'
+} from '../../shared/ipc'
+import { broadcast } from '../events'
 import { createLogger } from '../logger'
 import { SimulatedArmDriver, type RobotDriver } from './drivers'
 import { JOINT_LIMITS } from './simulation'
@@ -15,12 +15,6 @@ const log = createLogger('robot')
 
 const ARM_JOINTS = ['base', 'shoulder', 'elbow', 'wrist_1', 'wrist_2', 'wrist_3']
 const ARM_LIMITS = JOINT_LIMITS.map(([min, max]) => [min, max] as [number, number])
-
-function broadcast(channel: string, payload: unknown) {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(channel, payload)
-  }
-}
 
 class RobotManager {
   private drivers = new Map<string, RobotDriver>()

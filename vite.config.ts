@@ -11,8 +11,26 @@ const external = Object.keys(
   'dependencies' in pkg ? (pkg.dependencies as Record<string, string>) : {},
 )
 
+const resolve = {
+  alias: {
+    '@': path.join(import.meta.dirname, 'src'),
+    '@shared': path.join(import.meta.dirname, 'shared'),
+  },
+}
+
 // https://vitejs.dev/config/
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
+  // Web version (`--mode web`): the same renderer, built for a browser into
+  // dist-web/ and served by server/. No Electron main/preload.
+  if (mode === 'web') {
+    return {
+      resolve,
+      plugins: [react(), tailwindcss()],
+      build: { outDir: 'dist-web', emptyOutDir: true },
+      clearScreen: false,
+    }
+  }
+
   rmSync('dist-electron', { recursive: true, force: true })
 
   const isServe = command === 'serve'
@@ -20,12 +38,7 @@ export default defineConfig(({ command }) => {
   const sourcemap = isServe || !!process.env.VSCODE_DEBUG
 
   return {
-    resolve: {
-      alias: {
-        '@': path.join(import.meta.dirname, 'src'),
-        '@shared': path.join(import.meta.dirname, 'shared'),
-      },
-    },
+    resolve,
     plugins: [
       react(),
       tailwindcss(),

@@ -1,5 +1,5 @@
-import { BrowserWindow } from 'electron'
-import { IpcChannel, type LogEntry, type LogLevel } from '../../shared/ipc'
+import { IpcChannel, type LogEntry, type LogLevel } from '../shared/ipc'
+import { broadcast } from './events'
 
 const MAX_ENTRIES = 1000
 
@@ -16,9 +16,7 @@ function push(level: LogLevel, source: string, message: string): LogEntry {
   else if (level === 'warn') console.warn(line)
   else console.log(line)
 
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(IpcChannel.LogEntry, entry)
-  }
+  broadcast(IpcChannel.LogEntry, entry)
   return entry
 }
 

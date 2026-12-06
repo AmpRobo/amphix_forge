@@ -21,7 +21,7 @@ export const en = {
 
   // Dashboard
   'dashboard.empty.title': 'No robots registered',
-  'dashboard.empty.body': 'Add a driver in electron/main/robots/manager.ts.',
+  'dashboard.empty.body': 'Add a driver in backend/robots/manager.ts.',
   'dashboard.activeRobot': 'Active robot',
   'dashboard.manageRobots': 'Manage robots',
   'dashboard.mode': 'Mode',
@@ -98,6 +98,13 @@ export const en = {
   'provision.fixOptions': 'Fix the highlighted options first',
   'provision.outputEmpty': 'Script output appears here.',
   'provision.couldNotStart': 'Could not start script',
+  'folderPicker.title': 'Choose folder',
+  'folderPicker.hint': 'Folders on the computer running the AmphiX Forge server, where scripts run.',
+  'folderPicker.path': 'Folder path',
+  'folderPicker.go': 'Go',
+  'folderPicker.default': 'Default folder',
+  'folderPicker.cancel': 'Cancel',
+  'folderPicker.select': 'Select this folder',
   'run.starting': 'Starting…',
   'run.idle': 'Idle',
   'run.running': 'Running {name}',

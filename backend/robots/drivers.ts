@@ -1,4 +1,4 @@
-import type { CommandResult, RobotCommand, RobotDescriptor, TelemetryFrame } from '../../../shared/ipc'
+import type { CommandResult, RobotCommand, RobotDescriptor, TelemetryFrame } from '../../shared/ipc'
 import { applyCommand, createSimState, stepSimulation, type SimState } from './simulation'
 
 /**

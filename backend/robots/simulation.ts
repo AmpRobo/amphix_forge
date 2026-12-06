@@ -1,4 +1,4 @@
-import type { RobotCommand, RobotMode } from '../../../shared/ipc'
+import type { RobotCommand, RobotMode } from '../../shared/ipc'
 
 /**
  * Pure, side-effect-free kinematic simulation of a 6-DOF arm.

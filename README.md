@@ -1,7 +1,8 @@
 # AmphiX Forge
 
 AmphiX Robotics Toolkit: a desktop workbench for connecting to, monitoring and
-commanding AmphiX robots.
+commanding AmphiX robots. It also runs as a web app: the same UI served to a
+browser by a small Node.js server (see [Web version](#web-version)).
 
 Built with **Electron + Vite + React + TypeScript + Tailwind CSS**, based on
 [electron-vite-react](https://github.com/electron-vite/electron-vite-react).
@@ -47,6 +48,9 @@ npm run dev        # Vite dev server + Electron with HMR
 | `npm run test:e2e` | End-to-end tests against the built app (Playwright) |
 | `npm run build` | Type-check, bundle and package installers into `release/<version>/` |
 | `npm run build:dir` | Bundle and produce an unpacked app (fast, no installer) |
+| `npm run dev:web` | Web version in development mode (Vite HMR), see [Web version](#web-version) |
+| `npm run build:web` | Build the web version into `dist-web/` (UI) and `dist-server/` (server) |
+| `npm run start:web` | Run the built web version |
 
 Set `AMPHIX_NO_DEVTOOLS=1` to keep DevTools closed during `npm run dev`.
 > **npm version note:** `npm ci` / `npm install` from the committed lockfile
@@ -59,61 +63,79 @@ Set `AMPHIX_NO_DEVTOOLS=1` to keep DevTools closed during `npm run dev`.
 
 ```text
 amphix_forge/
-├── electron/                 Main + preload processes (Node.js side)
+├── backend/                  Node.js core shared by the desktop app and the web server (no Electron)
+│   ├── handlers.ts           Request handlers keyed by channel; data-dir default
+│   ├── events.ts             Push-event fan-out to whichever host is listening
+│   ├── logger.ts             Ring-buffer logger, streamed to the UI
+│   ├── provision.ts          Lists and runs *.sh scripts from a chosen folder
+│   ├── github.ts             Downloads scripts from GitHub (unit tested)
+│   └── robots/
+│       ├── manager.ts        Robot registry, connection state, telemetry fan-out
+│       ├── drivers.ts        RobotDriver interface + SimulatedArmDriver
+│       └── simulation.ts     Pure 6-DOF arm simulation (unit tested)
+├── electron/                 Desktop host
 │   ├── main/
-│   │   ├── index.ts          App lifecycle, window creation
-│   │   ├── ipc.ts            ipcMain request/response handlers
-│   │   ├── logger.ts         Ring-buffer logger, streamed to the UI
-│   │   ├── provision.ts      Lists and runs *.sh scripts from a chosen folder
-│   │   ├── update.ts         electron-updater wiring (GitHub releases)
-│   │   └── robots/
-│   │       ├── manager.ts    Robot registry, connection state, telemetry fan-out
-│   │       ├── drivers.ts    RobotDriver interface + SimulatedArmDriver
-│   │       └── simulation.ts Pure 6-DOF arm simulation (unit tested)
+│   │   ├── index.ts          App lifecycle, window creation, events -> windows
+│   │   ├── ipc.ts            Registers backend handlers + folder picker / file manager on ipcMain
+│   │   └── update.ts         electron-updater wiring (GitHub releases)
 │   └── preload/
-│       └── index.ts          contextBridge: exposes typed `window.amphix`
+│       └── index.ts          contextBridge: exposes typed `window.amphix` over IPC
+├── server/                   Web host
+│   ├── app.ts                HTTP server: token sign-in, /api/rpc, /api/events (SSE), static UI
+│   └── index.ts              Production entry (`npm run start:web`)
 ├── shared/
 │   ├── ipc.ts                IPC channel names + payload types (single source of truth)
+│   ├── api.ts                Builds `AmphixApi` on top of a transport (IPC or HTTP)
 │   └── scriptHeader.ts       Parses `# @option` headers of provision scripts (unit tested)
-├── src/                      Renderer (React)
+├── src/                      Renderer (React), identical for desktop and web
+│   ├── platform.ts           Installs the web transport when no preload ran; `isWeb`
 │   ├── App.tsx               Shell: sidebar, page switch, status bar
 │   ├── state/robots.tsx      Robot list / status / telemetry context
 │   ├── pages/                Dashboard, Robots, Logs, Provision, Settings
-│   └── components/           UI primitives, joint chart & table
+│   └── components/           UI primitives, joint chart & table, web folder picker
 ├── test/                     Vitest unit tests + Playwright e2e
 ├── build/                    App icons for electron-builder
+├── scripts/dev-web.mjs       `npm run dev:web`: web server with Vite middleware
 ├── electron-builder.json     Packaging config (Win / macOS / Linux)
-└── vite.config.ts            Vite + vite-plugin-electron config
+├── vite.config.ts            Vite + vite-plugin-electron config (`--mode web`: browser build)
+└── vite.server.config.ts     Bundles the web server for Node
 ```
 
 ## Architecture
 
 ```text
- Renderer (React)                Preload                     Main process
- ───────────────────            ──────────────────          ──────────────────────────
- window.amphix.robot.connect ─► ipcRenderer.invoke ───────► ipcMain.handle
-                                                             └─ RobotManager ─► RobotDriver
- useRobots() ◄──────────────── ipcRenderer.on ◄──────────── webContents.send(telemetry:frame)
+ Renderer (React)               Transport                       Backend (backend/)
+ ───────────────────           ─────────────────────────       ──────────────────────────
+                     desktop:  ipcRenderer.invoke ─► ipcMain ─┐
+ window.amphix.robot.connect ─┤                                ├─► handlers ─► RobotManager ─► RobotDriver
+                     web:      fetch POST /api/rpc ──────────┘
+                     desktop:  ipcRenderer.on ◄── webContents.send ─┐
+ useRobots() ◄────────────────┤                                     ├── broadcast(telemetry:frame)
+                     web:      EventSource /api/events ◄── SSE ─────┘
 ```
 
 - The renderer runs with `contextIsolation: true` and `nodeIntegration: false`.
-  It can only reach the main process through the typed `AmphixApi` in
-  [`shared/ipc.ts`](shared/ipc.ts).
+  It can only reach the backend through the typed `AmphixApi` in
+  [`shared/ipc.ts`](shared/ipc.ts), so the same build works in Electron and in a browser.
 - Telemetry is pushed at 20 Hz per robot and batched in the renderer once per
   animation frame.
 
 ### Adding a feature end-to-end
 
 1. Declare the channel and payload types in `shared/ipc.ts` (and extend `AmphixApi`).
-2. Handle it in `electron/main/ipc.ts` (or a new module under `electron/main/`).
-3. Expose it in `electron/preload/index.ts`.
-4. Call `window.amphix.<feature>` from the renderer.
+2. Handle it in `backend/handlers.ts` (logic in a module under `backend/`); push
+   events go through `broadcast()` from `backend/events.ts`. Both hosts pick it up.
+   Only desktop-specific features (native dialogs, the shell) go in
+   `electron/main/ipc.ts`, with a fallback in `server/app.ts`.
+3. Expose it in `shared/api.ts`.
+4. Call `window.amphix.<feature>` from the renderer (check `isWeb` from
+   `src/platform.ts` to hide desktop-only UI).
 
 ### Adding a real robot transport
 
-Implement `RobotDriver` from `electron/main/robots/drivers.ts` (`connect`,
+Implement `RobotDriver` from `backend/robots/drivers.ts` (`connect`,
 `disconnect`, `command`, `onTelemetry`) and register an instance in
-`electron/main/robots/manager.ts`. Native modules such as `serialport` belong in
+`backend/robots/manager.ts`. Native modules such as `serialport` belong in
 `dependencies` so Vite keeps them external.
 
 ## Provision script options
@@ -151,6 +173,49 @@ Quote the label or default if it contains spaces. Values are checked again in
 the main process before the script starts. Header lines that cannot be parsed
 show up as warnings under the form. Reserved variables such as `PATH`, `HOME`
 and `LD_*` cannot be used as option names.
+
+## Web version
+
+The web version serves the same UI to a browser. The backend (robots, logs,
+provision scripts) runs in the server process, on the server's machine.
+
+```bash
+npm run build:web
+npm run start:web -- --port 5180      # or: node dist-server/index.js --help
+```
+
+On startup the server prints a link such as
+`http://127.0.0.1:5180/?token=…`. Open it once; the server exchanges the token
+for an HttpOnly cookie. The token is stored in `<data-dir>/web-token` (created
+on first run, owner-only) and survives restarts; delete the file to rotate it.
+
+| Option | Env | Default |
+| --- | --- | --- |
+| `--host` | `AMPHIX_WEB_HOST` | `127.0.0.1` |
+| `--port` | `AMPHIX_WEB_PORT` | `5180` |
+| `--data-dir` | `AMPHIX_DATA_DIR` | same folder as the desktop app, so both share the default provision folder |
+| `--token` | `AMPHIX_WEB_TOKEN` | contents of `<data-dir>/web-token` |
+| `--cert`, `--key` | `AMPHIX_WEB_CERT`, `AMPHIX_WEB_KEY` | none (plain HTTP) |
+
+For development, `npm run dev:web` runs the server with the UI served by Vite
+(HMR for `src/`; restart it after changing `backend/` or `server/`).
+
+Differences from the desktop app:
+
+- **Choose folder** opens a built-in folder browser (path box, `..`, sub-folders,
+  default folder) listing folders on the server's machine, where scripts run,
+  instead of the native dialog. **Open** (file manager) and the updater are hidden. Update the web
+  version by redeploying the server.
+- Settings shows the server's platform and Node.js version instead of
+  Electron/Chromium.
+
+> **Security.** A signed-in browser can run provision scripts (arbitrary bash)
+> and browse the server's filesystem as the user running the server, and can
+> command the robots. The server binds to `127.0.0.1` by default. Only use
+> `--host 0.0.0.0` on a trusted network, keep the token secret, and pass
+> `--cert`/`--key` so the token and cookie are not sent in clear text. Behind a
+> reverse proxy, forward the original `Host` header (cross-origin API calls are
+> refused) and disable response buffering for `/api/events`.
 
 ## Packaging and releases
 

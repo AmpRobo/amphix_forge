@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AppInfo, UpdateAvailability, UpdateProgress } from '@shared/ipc'
 import { Button, Card } from '@/components/ui'
 import { LANGUAGES, useI18n, type Lang, type MessageKey, type Params } from '@/i18n'
+import { isWeb } from '@/platform'
 
 /** A status message kept untranslated so it follows language changes. */
 type Msg = { key: MessageKey; params?: Params }
@@ -114,8 +115,8 @@ export function Settings({ info }: { info?: AppInfo }) {
             <Row label={t('settings.application')} value={`${info.name} ${info.version}`} />
             <Row label={t('settings.build')} value={info.isPackaged ? t('settings.packaged') : t('settings.development')} />
             <Row label={t('settings.platform')} value={`${info.platform} / ${info.arch}`} />
-            <Row label='Electron' value={info.versions.electron} />
-            <Row label='Chromium' value={info.versions.chrome} />
+            {info.versions.electron && <Row label='Electron' value={info.versions.electron} />}
+            {info.versions.chrome && <Row label='Chromium' value={info.versions.chrome} />}
             <Row label='Node.js' value={info.versions.node} />
             <Row label={t('settings.userData')} value={info.userDataPath} />
           </div>
@@ -123,7 +124,8 @@ export function Settings({ info }: { info?: AppInfo }) {
           <p className='text-sm text-ink-400'>{t('common.loading')}</p>
         )}
       </Card>
-      <Updater />
+      {/* The web version is updated by redeploying the server. */}
+      {!isWeb && <Updater />}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { IpcChannel, type AmphixApi, type Unsubscribe } from '../../shared/ipc'
+import { createAmphixApi } from '../../shared/api'
+import type { Unsubscribe } from '../../shared/ipc'
 
 /** Subscribe to a main -> renderer push channel; returns an unsubscribe function. */
 function subscribe<T>(channel: string, listener: (payload: T) => void): Unsubscribe {
@@ -11,46 +12,10 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): Unsubscr
 }
 
 // Only a narrow, typed surface is exposed to the renderer — never raw ipcRenderer.
-const api: AmphixApi = {
-  app: {
-    getInfo: () => ipcRenderer.invoke(IpcChannel.AppGetInfo),
-  },
-  robot: {
-    list: () => ipcRenderer.invoke(IpcChannel.RobotList),
-    connect: (robotId) => ipcRenderer.invoke(IpcChannel.RobotConnect, robotId),
-    disconnect: (robotId) => ipcRenderer.invoke(IpcChannel.RobotDisconnect, robotId),
-    command: (robotId, command) => ipcRenderer.invoke(IpcChannel.RobotCommand, robotId, command),
-    onStatus: (listener) => subscribe(IpcChannel.RobotStatus, listener),
-    onTelemetry: (listener) => subscribe(IpcChannel.TelemetryFrame, listener),
-  },
-  log: {
-    history: () => ipcRenderer.invoke(IpcChannel.LogHistory),
-    onEntry: (listener) => subscribe(IpcChannel.LogEntry, listener),
-  },
-  provision: {
-    defaultDir: () => ipcRenderer.invoke(IpcChannel.ProvisionDefaultDir),
-    chooseDir: (current) => ipcRenderer.invoke(IpcChannel.ProvisionChooseDir, current),
-    openDir: (dir) => ipcRenderer.invoke(IpcChannel.ProvisionOpenDir, dir),
-    list: (dir) => ipcRenderer.invoke(IpcChannel.ProvisionList, dir),
-    describe: (dir, name) => ipcRenderer.invoke(IpcChannel.ProvisionDescribe, dir, name),
-    run: (dir, name, values) => ipcRenderer.invoke(IpcChannel.ProvisionRun, dir, name, values),
-    stop: (runId) => ipcRenderer.invoke(IpcChannel.ProvisionStop, runId),
-    download: (request) => ipcRenderer.invoke(IpcChannel.ProvisionDownload, request),
-    onDownloadProgress: (listener) => subscribe(IpcChannel.ProvisionDownloadProgress, listener),
-    onOutput: (listener) => subscribe(IpcChannel.ProvisionOutput, listener),
-    onExit: (listener) => subscribe(IpcChannel.ProvisionExit, listener),
-  },
-  updater: {
-    check: () => ipcRenderer.invoke(IpcChannel.UpdateCheck),
-    download: () => ipcRenderer.invoke(IpcChannel.UpdateDownload),
-    cancel: () => ipcRenderer.invoke(IpcChannel.UpdateCancel),
-    install: () => ipcRenderer.invoke(IpcChannel.UpdateInstall),
-    onAvailable: (listener) => subscribe(IpcChannel.UpdateAvailable, listener),
-    onProgress: (listener) => subscribe(IpcChannel.UpdateProgress, listener),
-    onError: (listener) => subscribe(IpcChannel.UpdateError, listener),
-    onDownloaded: (listener) => subscribe(IpcChannel.UpdateDownloaded, listener),
-  },
-}
+const api = createAmphixApi({
+  invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),
+  subscribe,
+})
 
 contextBridge.exposeInMainWorld('amphix', api)
 

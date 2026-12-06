@@ -4,6 +4,8 @@ node_modules
 # Build output
 dist
 dist-ssr
+dist-web
+dist-server
 dist-electron
 release
 *.local

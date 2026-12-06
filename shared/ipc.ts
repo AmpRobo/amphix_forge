@@ -4,9 +4,11 @@
  * Every channel name and payload type lives here so that all three sides stay
  * in sync. Add a new feature by:
  *   1. declaring its channel(s) + payload types below,
- *   2. handling it in `electron/main/ipc/*`,
- *   3. exposing it through `electron/preload/index.ts` (the `AmphixApi` type
- *      below is the single source of truth for what the renderer can call).
+ *   2. handling it in `backend/handlers.ts` (shared by the desktop app and the
+ *      web server; host-specific channels live in `electron/main/ipc.ts` and
+ *      `server/app.ts`),
+ *   3. exposing it through `shared/api.ts` (the `AmphixApi` type below is the
+ *      single source of truth for what the renderer can call).
  */
 
 export const IpcChannel = {
@@ -45,17 +47,38 @@ export const IpcChannel = {
 
 export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel]
 
+/** Push channels (main -> renderer). Everything else in `IpcChannel` is request / response. */
+export const PUSH_CHANNELS: readonly IpcChannelName[] = [
+  IpcChannel.RobotStatus,
+  IpcChannel.TelemetryFrame,
+  IpcChannel.LogEntry,
+  IpcChannel.ProvisionOutput,
+  IpcChannel.ProvisionExit,
+  IpcChannel.ProvisionDownloadProgress,
+  IpcChannel.UpdateAvailable,
+  IpcChannel.UpdateProgress,
+  IpcChannel.UpdateError,
+  IpcChannel.UpdateDownloaded,
+]
+
 // ---------------------------------------------------------------- app
+
+/** `desktop` = the Electron app; `web` = the UI served to a browser by `server/`. */
+export type AppRuntime = 'desktop' | 'web'
 
 export interface AppInfo {
   name: string
   version: string
+  runtime: AppRuntime
   isPackaged: boolean
+  /** Platform / arch of the machine running the backend (the server, in the web version). */
   platform: string
   arch: string
   versions: {
-    electron: string
-    chrome: string
+    /** Desktop only. */
+    electron?: string
+    /** Desktop only. */
+    chrome?: string
     node: string
     v8: string
   }
@@ -259,7 +282,7 @@ export interface UpdateCheckResult {
 
 export type Unsubscribe = () => void
 
-/** The API exposed on `window.amphix` by the preload script. */
+/** The API on `window.amphix`: exposed by the preload script (desktop) or `src/platform.ts` (web). */
 export interface AmphixApi {
   app: {
     getInfo(): Promise<AppInfo>
@@ -279,8 +302,9 @@ export interface AmphixApi {
   provision: {
     /** `<userData>/provision`, created if missing. */
     defaultDir(): Promise<string>
-    /** Native folder picker; resolves `undefined` when cancelled. */
+    /** Native folder picker; resolves `undefined` when cancelled. Desktop only (web resolves `undefined`). */
     chooseDir(current?: string): Promise<string | undefined>
+    /** Open the folder in the system file manager. Desktop only (no-op on web). */
     openDir(dir: string): Promise<void>
     list(dir: string): Promise<ProvisionListResult>
     /** Parse the header comment of `<dir>/<name>` for its title, description and options. */
@@ -297,6 +321,7 @@ export interface AmphixApi {
     onOutput(listener: (output: ProvisionOutput) => void): Unsubscribe
     onExit(listener: (exit: ProvisionExit) => void): Unsubscribe
   }
+  /** Desktop only: on web, `check()` reports that updates are unavailable. */
   updater: {
     check(): Promise<UpdateCheckResult>
     download(): Promise<void>

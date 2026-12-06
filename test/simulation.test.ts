@@ -5,7 +5,7 @@ import {
   applyCommand,
   createSimState,
   stepSimulation,
-} from '../electron/main/robots/simulation'
+} from '../backend/robots/simulation'
 
 function run(state: ReturnType<typeof createSimState>, seconds: number, dt = 0.05) {
   for (let t = 0; t < seconds; t += dt) state = stepSimulation(state, dt)

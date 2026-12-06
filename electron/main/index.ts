@@ -2,10 +2,10 @@ import { app, BrowserWindow, shell } from 'electron'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
+import { addEventSink } from '../../backend/events'
+import { shutdownBackend } from '../../backend/handlers'
+import { createLogger } from '../../backend/logger'
 import { registerIpcHandlers } from './ipc'
-import { createLogger } from './logger'
-import { stopActiveProvisionRun } from './provision'
-import { robotManager } from './robots/manager'
 import { setupUpdater } from './update'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -59,7 +59,8 @@ async function createWindow() {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#0b0f14',
-    icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
+    // Electron reads .ico only on Windows; Linux needs a PNG. (macOS uses the app bundle's icns.)
+    icon: path.join(process.env.VITE_PUBLIC, process.platform === 'win32' ? 'favicon.ico' : 'icon.png'),
     webPreferences: {
       preload,
       // Keep the renderer isolated; everything it needs goes through `window.amphix`.
@@ -84,6 +85,13 @@ async function createWindow() {
   setupUpdater(win)
 }
 
+// Forward backend push events (telemetry, logs, script output, ...) to every window.
+addEventSink((channel, payload) => {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send(channel, payload)
+  }
+})
+
 app.whenReady().then(() => {
   registerIpcHandlers()
   log.info(`AmphiX Forge ${app.getVersion()} starting (electron ${process.versions.electron})`)
@@ -96,8 +104,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
-  void robotManager.disconnectAll()
-  stopActiveProvisionRun()
+  void shutdownBackend()
 })
 
 app.on('second-instance', () => {

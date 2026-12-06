@@ -1,4 +1,3 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -14,10 +13,11 @@ import {
   type ProvisionScript,
   type ProvisionScriptInfo,
   type ProvisionValues,
-} from '../../shared/ipc'
+} from '../shared/ipc'
+import { broadcast } from './events'
 import { downloadFromGitHub, parseGitHubSource } from './github'
 import { createLogger } from './logger'
-import { HEADER_MAX_BYTES, parseScriptHeader, resolveValues } from '../../shared/scriptHeader'
+import { HEADER_MAX_BYTES, parseScriptHeader, resolveValues } from '../shared/scriptHeader'
 
 const log = createLogger('provision')
 
@@ -35,19 +35,16 @@ let active: ActiveRun | undefined
 let downloading = false
 let nextRunId = 1
 
-function broadcast(channel: string, payload: unknown) {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(channel, payload)
-  }
-}
-
-function defaultDir() {
-  return path.join(app.getPath('userData'), 'provision')
+/** `<dataDir>/provision`, created if missing. */
+export async function defaultProvisionDir(dataDir: string): Promise<string> {
+  const dir = path.join(dataDir, 'provision')
+  await fs.mkdir(dir, { recursive: true })
+  return dir
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { numeric: true })
 
-async function listScripts(rawDir: string): Promise<ProvisionListResult> {
+export async function listScripts(rawDir: string): Promise<ProvisionListResult> {
   const dir = path.resolve(rawDir)
   const up = path.dirname(dir)
   const parent = up === dir ? undefined : up
@@ -97,7 +94,7 @@ async function readHeader(script: string): Promise<ProvisionScriptInfo> {
   }
 }
 
-async function describeScript(dir: string, name: string): Promise<ProvisionScriptInfo> {
+export async function describeScript(dir: string, name: string): Promise<ProvisionScriptInfo> {
   try {
     return await readHeader(await resolveScript(dir, name))
   } catch (err) {
@@ -105,7 +102,7 @@ async function describeScript(dir: string, name: string): Promise<ProvisionScrip
   }
 }
 
-async function download(req: ProvisionDownloadRequest): Promise<ProvisionDownloadResult> {
+export async function downloadScripts(req: ProvisionDownloadRequest): Promise<ProvisionDownloadResult> {
   if (active) return { ok: false, message: `${active.name} is still running` }
   if (downloading) return { ok: false, message: 'A download is already in progress' }
   if (!req.destDir) return { ok: false, message: 'No destination folder' }
@@ -129,7 +126,7 @@ async function download(req: ProvisionDownloadRequest): Promise<ProvisionDownloa
   }
 }
 
-async function runScript(dir: string, name: string, values?: ProvisionValues): Promise<ProvisionRunResult> {
+export async function runScript(dir: string, name: string, values?: ProvisionValues): Promise<ProvisionRunResult> {
   if (active) return { ok: false, message: `${active.name} is still running` }
   if (downloading) return { ok: false, message: 'Wait for the download to finish' }
 
@@ -200,7 +197,7 @@ function killRun(run: ActiveRun, signal: NodeJS.Signals) {
   }
 }
 
-function stopRun(runId: number) {
+export function stopRun(runId: number) {
   const run = active
   if (!run || run.id !== runId) return
   log.info(`Stopping ${run.name}`)
@@ -213,36 +210,4 @@ function stopRun(runId: number) {
 /** Called on app quit so a running script does not outlive the app. */
 export function stopActiveProvisionRun() {
   if (active) killRun(active, 'SIGTERM')
-}
-
-export function registerProvisionHandlers() {
-  ipcMain.handle(IpcChannel.ProvisionDefaultDir, async () => {
-    const dir = defaultDir()
-    await fs.mkdir(dir, { recursive: true })
-    return dir
-  })
-
-  ipcMain.handle(IpcChannel.ProvisionChooseDir, async (event, current?: string) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    const options: Electron.OpenDialogOptions = {
-      title: 'Choose provision scripts folder',
-      defaultPath: current || defaultDir(),
-      properties: ['openDirectory', 'createDirectory'],
-    }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? undefined : result.filePaths[0]
-  })
-
-  ipcMain.handle(IpcChannel.ProvisionOpenDir, async (_e, dir: string) => {
-    const error = await shell.openPath(dir)
-    if (error) log.warn(`Could not open ${dir}: ${error}`)
-  })
-
-  ipcMain.handle(IpcChannel.ProvisionList, (_e, dir: string) => listScripts(dir))
-  ipcMain.handle(IpcChannel.ProvisionDescribe, (_e, dir: string, name: string) => describeScript(dir, name))
-  ipcMain.handle(IpcChannel.ProvisionRun, (_e, dir: string, name: string, values?: ProvisionValues) =>
-    runScript(dir, name, values),
-  )
-  ipcMain.handle(IpcChannel.ProvisionStop, (_e, runId: number) => stopRun(runId))
-  ipcMain.handle(IpcChannel.ProvisionDownload, (_e, req: ProvisionDownloadRequest) => download(req))
 }
