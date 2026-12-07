@@ -125,6 +125,7 @@ export const zh: Messages = {
   'github.failed': '下载失败：{message}',
   'github.unknownError': '未知错误',
   'options.label': '脚本选项',
+  'options.command': '命令',
   'options.reset': '恢复默认值',
   'options.reading': '正在读取脚本头…',
   'options.none': '没有选项。在脚本开头添加 {description} 和 {option} 行即可在此生成表单。',
@@ -134,4 +135,14 @@ export const zh: Messages = {
   'check.nan': '"{value}" 不是数字',
   'check.min': '必须 ≥ {limit}',
   'check.max': '必须 ≤ {limit}',
+  'check.required': '必填',
+
+  // sudo password prompt
+  'password.title': '需要密码',
+  'password.body': '{name} 正在运行 sudo，需要输入密码才能继续。',
+  'password.placeholder': '密码',
+  'password.note': '密码只传给 sudo，不会保存或写入日志。点击取消会让这次 sudo 失败。',
+  'password.insecure': '此页面未使用 HTTPS：密码会以明文经过网络传输。',
+  'password.cancel': '取消',
+  'password.ok': '确定',
 }

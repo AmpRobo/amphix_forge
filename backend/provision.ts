@@ -14,10 +14,11 @@ import {
   type ProvisionScriptInfo,
   type ProvisionValues,
 } from '../shared/ipc'
+import { createAskpassSession } from './askpass'
 import { broadcast } from './events'
 import { downloadFromGitHub, parseGitHubSource } from './github'
 import { createLogger } from './logger'
-import { HEADER_MAX_BYTES, parseScriptHeader, resolveValues } from '../shared/scriptHeader'
+import { buildInvocation, forCommand, HEADER_MAX_BYTES, parseScriptHeader } from '../shared/scriptHeader'
 
 const log = createLogger('provision')
 
@@ -94,9 +95,10 @@ async function readHeader(script: string): Promise<ProvisionScriptInfo> {
   }
 }
 
-export async function describeScript(dir: string, name: string): Promise<ProvisionScriptInfo> {
+/** Read the header from disk, with the options `command` uses (default: the first command). */
+export async function describeScript(dir: string, name: string, command?: string): Promise<ProvisionScriptInfo> {
   try {
-    return await readHeader(await resolveScript(dir, name))
+    return forCommand(await readHeader(await resolveScript(dir, name)), command)
   } catch (err) {
     return { ok: false, options: [], warnings: [], message: (err as Error).message }
   }
@@ -126,34 +128,43 @@ export async function downloadScripts(req: ProvisionDownloadRequest): Promise<Pr
   }
 }
 
-export async function runScript(dir: string, name: string, values?: ProvisionValues): Promise<ProvisionRunResult> {
+export async function runScript(dir: string, name: string, values?: ProvisionValues, command?: string): Promise<ProvisionRunResult> {
   if (active) return { ok: false, message: `${active.name} is still running` }
   if (downloading) return { ok: false, message: 'Wait for the download to finish' }
 
   let script: string
   let optionEnv: ProvisionValues
+  let args: string[]
   try {
     script = await resolveScript(dir, name)
     // Re-read the header so values are checked against the script as it is now.
-    const { env, errors } = resolveValues((await readHeader(script)).options, values)
-    if (errors.length) return { ok: false, message: `Invalid options:\n  ${errors.join('\n  ')}` }
-    optionEnv = env
+    const invocation = buildInvocation(await readHeader(script), command, values)
+    if (invocation.errors.length) return { ok: false, message: `Invalid options:\n  ${invocation.errors.join('\n  ')}` }
+    optionEnv = invocation.env
+    args = invocation.args
   } catch (err) {
     return { ok: false, message: (err as Error).message }
   }
 
   const id = nextRunId++
+  // No terminal to type into: sudo password prompts go to a dialog in the UI.
+  const askpass = await createAskpassSession(id, name)
+  if (active) {
+    // Another run started while the askpass folder was being created.
+    await askpass?.close()
+    return { ok: false, message: `${(active as ActiveRun).name} is still running` }
+  }
   const startedAt = Date.now()
-  const child = spawn('bash', [script], {
+  const child = spawn('bash', [script, ...args], {
     cwd: path.dirname(script),
-    env: { ...process.env, ...optionEnv, AMPHIX_PROVISION_DIR: path.dirname(script) },
+    env: { ...process.env, ...optionEnv, ...askpass?.env, AMPHIX_PROVISION_DIR: path.dirname(script) },
     stdio: ['ignore', 'pipe', 'pipe'],
     // Own process group on POSIX so Stop also reaches the script's children.
     detached: process.platform !== 'win32',
   })
   active = { id, name, child, startedAt }
   const optionSummary = Object.entries(optionEnv).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' ')
-  log.info(`Running ${script}${optionSummary ? ` with ${optionSummary}` : ''}`)
+  log.info(`Running ${[script, ...args].join(' ')}${optionSummary ? ` with ${optionSummary}` : ''}`)
 
   const forward = (stream: ProvisionOutput['stream']) => (chunk: Buffer) =>
     broadcast(IpcChannel.ProvisionOutput, { runId: id, stream, data: chunk.toString('utf8') } satisfies ProvisionOutput)
@@ -165,6 +176,7 @@ export async function runScript(dir: string, name: string, values?: ProvisionVal
     if (finished) return
     finished = true
     if (active?.id === id) active = undefined
+    void askpass?.close()
     const durationMs = Date.now() - startedAt
     const summary = signal ? `killed by ${signal}` : `exited with code ${code}`
     if (code === 0) log.info(`${name} ${summary} (${durationMs} ms)`)

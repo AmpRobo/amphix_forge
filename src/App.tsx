@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo } from '@shared/ipc'
+import { PasswordPrompt } from '@/components/PasswordPrompt'
 import { Sidebar, type PageId } from '@/components/Sidebar'
 import { StatusBar } from '@/components/StatusBar'
 import { Dashboard } from '@/pages/Dashboard'
@@ -32,6 +33,8 @@ export default function App() {
         </main>
       </div>
       <StatusBar version={info?.version} />
+      {/* sudo password prompts from provision scripts, shown over any page. */}
+      <PasswordPrompt />
     </div>
   )
 }

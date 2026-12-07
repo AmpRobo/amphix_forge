@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseScriptHeader, resolveValues, tokenize } from '../shared/scriptHeader'
+import { buildInvocation, forCommand, parseScriptHeader, resolveValues, tokenize, visibleOptions } from '../shared/scriptHeader'
 
 const SCRIPT = `#!/usr/bin/env bash
 # @title       Flash controller firmware
@@ -88,5 +88,133 @@ describe('resolveValues', () => {
     expect(errors[0]).toMatch(/Serial port \(PORT\) must be one of/)
     expect(errors[1]).toMatch(/≥ 9600/)
     expect(errors[2]).toMatch(/true or false/)
+  })
+})
+
+describe('if: conditions', () => {
+  const info = parseScriptHeader(`#!/bin/bash
+# @option CMD   "select:read|write|setup" Command read
+# @option VALUE number:0..10 Value if:CMD=write -- write only
+# @option IFACE string Interface can0 if:CMD!=setup
+# @option RATE  select:250|500 Rate 500 if:CMD=setup
+# @option FAST  bool Fast
+# @option TURBO bool Turbo true if:FAST=true if:CMD=write|setup
+# @option BAD1  string Bad1 if:NOPE=x
+# @option BAD2  string Bad2 if:CMD=erase
+echo
+`)
+  const names = (values: Record<string, string>) => visibleOptions(info.options, values).map((o) => o.name)
+
+  it('parses conditions after the default without counting them as words', () => {
+    expect(info.options.find((o) => o.name === 'IFACE')).toMatchObject({
+      default: 'can0',
+      when: [{ name: 'CMD', negate: true, values: ['setup'] }],
+    })
+    expect(info.options.find((o) => o.name === 'VALUE')).toMatchObject({ default: '', help: 'write only' })
+    expect(info.options.find((o) => o.name === 'TURBO')?.when).toHaveLength(2)
+  })
+
+  it('warns about and drops conditions on unknown options or choices', () => {
+    expect(info.warnings).toEqual([
+      expect.stringMatching(/BAD1: if:NOPE ignored, "NOPE" is not an option/),
+      expect.stringMatching(/BAD2: if:CMD ignored, "erase" is not a choice of CMD/),
+    ])
+    expect(info.options.find((o) => o.name === 'BAD1')?.when).toBeUndefined()
+  })
+
+  it('shows only the options that apply, using defaults for missing values', () => {
+    expect(names({})).toEqual(['CMD', 'IFACE', 'FAST', 'BAD1', 'BAD2'])
+    expect(names({ CMD: 'write' })).toEqual(['CMD', 'VALUE', 'IFACE', 'FAST', 'BAD1', 'BAD2'])
+    expect(names({ CMD: 'setup', FAST: 'true' })).toEqual(['CMD', 'RATE', 'FAST', 'TURBO', 'BAD1', 'BAD2'])
+  })
+
+  it('neither passes nor checks hidden options', () => {
+    const { env, errors } = resolveValues(info.options, { CMD: 'read', VALUE: '99', RATE: 'bogus' })
+    expect(errors).toEqual([])
+    expect(env).toEqual({ CMD: 'read', IFACE: 'can0', FAST: 'false', BAD1: '', BAD2: '' })
+    expect(resolveValues(info.options, { CMD: 'write', VALUE: '99' }).errors).toHaveLength(1)
+  })
+})
+
+describe('@command, for:, required, arg:', () => {
+  const info = parseScriptHeader(`#!/usr/bin/env bash
+# tool.sh — usage notes
+#
+# @title Tool
+# @command read   "Read it"
+# @command apply  "Apply" args:          -- no subcommand
+# @command setup  "Set up" args:"setup --yes"
+# @command commission
+#
+# @option volts   number:0..50 "Volts" for:apply|commission required:commission arg:set-volts:={}
+# @option canid   select:00|07 "can_id" 00 for:!setup arg:canid:={}
+# @option port    string Port /dev/ttyACM0 for:setup arg:--port
+# @option verbose bool Verbose arg:--verbose
+# @option symlink bool Symlink true arg:!--no-symlink
+# @option iface   string Interface can0 required arg:"--iface {}"
+# @option HOST    string Host "robot 1" -- env var
+# @option bad     string Bad for:nope
+set -euo pipefail
+`)
+
+  it('parses commands with labels, help and args', () => {
+    expect(info.commands).toEqual([
+      { name: 'read', label: 'Read it', help: undefined, args: ['read'] },
+      { name: 'apply', label: 'Apply', help: 'no subcommand', args: [] },
+      { name: 'setup', label: 'Set up', help: undefined, args: ['setup', '--yes'] },
+      { name: 'commission', label: 'commission', help: undefined, args: ['commission'] },
+    ])
+    expect(info.warnings).toEqual([expect.stringMatching(/bad: for: ignored, "nope" is not a @command/)])
+  })
+
+  it('keeps settings out of the NAME TYPE Label DEFAULT words', () => {
+    expect(info.options.find((o) => o.name === 'canid')).toMatchObject({
+      default: '00',
+      commands: { negate: true, names: ['setup'] },
+      arg: ['canid:={}'],
+    })
+    expect(info.options.find((o) => o.name === 'volts')).toMatchObject({ default: '', required: ['commission'] })
+    expect(info.options.find((o) => o.name === 'iface')).toMatchObject({ required: true, arg: ['--iface', '{}'] })
+  })
+
+  it('lists only the options a command uses, defaulting to the first command', () => {
+    const names = (cmd?: string) => forCommand(info, cmd).options.map((o) => o.name)
+    expect(forCommand(info).command).toBe('read')
+    expect(names('read')).toEqual(['canid', 'verbose', 'symlink', 'iface', 'HOST', 'bad'])
+    expect(names('setup')).toEqual(['port', 'verbose', 'symlink', 'iface', 'HOST', 'bad'])
+    expect(names('apply')).toEqual(['volts', 'canid', 'verbose', 'symlink', 'iface', 'HOST', 'bad'])
+    expect(forCommand(info, 'nope').command).toBe('read')
+  })
+
+  it('builds the command line in declaration order', () => {
+    expect(buildInvocation(info, 'read', { canid: '07', verbose: 'true' })).toEqual({
+      command: 'read',
+      args: ['read', 'canid:=07', '--verbose', '--iface', 'can0'],
+      env: { HOST: 'robot 1', bad: '' },
+      errors: [],
+    })
+    expect(buildInvocation(info, 'apply', { volts: '26.5', symlink: 'false', canid: '00' }).args).toEqual([
+      'set-volts:=26.5',
+      'canid:=00',
+      '--no-symlink',
+      '--iface',
+      'can0',
+    ])
+    // Values for other commands are ignored, empty values are left out, values stay one word.
+    expect(buildInvocation(info, 'setup', { volts: '99', port: '/dev/tty USB' }).args).toEqual([
+      'setup',
+      '--yes',
+      '--port',
+      '/dev/tty USB',
+      '--iface',
+      'can0',
+    ])
+  })
+
+  it('reports required and unknown commands', () => {
+    expect(buildInvocation(info, 'commission', {}).errors).toEqual([expect.stringMatching(/Volts \(volts\) is required/)])
+    expect(buildInvocation(info, 'apply', {}).errors).toEqual([])
+    expect(buildInvocation(info, 'read', { iface: ' ' }).errors).toEqual([expect.stringMatching(/Interface \(iface\) is required/)])
+    expect(buildInvocation(info, 'erase', {}).errors).toEqual([expect.stringMatching(/Unknown command "erase"/)])
   })
 })

@@ -7,6 +7,7 @@ import {
   type ProvisionValues,
   type RobotCommand,
 } from '../shared/ipc'
+import { answerPasswordRequest, pendingPasswordRequests } from './askpass'
 import { getLogHistory } from './logger'
 import {
   defaultProvisionDir,
@@ -49,10 +50,15 @@ export function createCoreHandlers({ appInfo, dataDir }: CoreOptions): HandlerTa
 
     [IpcChannel.ProvisionDefaultDir]: () => defaultProvisionDir(dataDir),
     [IpcChannel.ProvisionList]: (dir: string) => listScripts(dir),
-    [IpcChannel.ProvisionDescribe]: (dir: string, name: string) => describeScript(dir, name),
-    [IpcChannel.ProvisionRun]: (dir: string, name: string, values?: ProvisionValues) => runScript(dir, name, values),
+    [IpcChannel.ProvisionDescribe]: (dir: string, name: string, command?: string) =>
+      describeScript(dir, name, typeof command === 'string' ? command : undefined),
+    [IpcChannel.ProvisionRun]: (dir: string, name: string, values?: ProvisionValues, command?: string) =>
+      runScript(dir, name, values, typeof command === 'string' ? command : undefined),
     [IpcChannel.ProvisionStop]: (runId: number) => stopRun(runId),
     [IpcChannel.ProvisionDownload]: (req: ProvisionDownloadRequest) => downloadScripts(req),
+    [IpcChannel.ProvisionPasswordPending]: () => pendingPasswordRequests(),
+    [IpcChannel.ProvisionPasswordAnswer]: (requestId: string, password?: string) =>
+      answerPasswordRequest(String(requestId), typeof password === 'string' ? password : undefined),
   }
 }
 

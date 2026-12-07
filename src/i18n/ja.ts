@@ -125,6 +125,7 @@ export const ja: Messages = {
   'github.failed': 'ダウンロード失敗：{message}',
   'github.unknownError': '不明なエラー',
   'options.label': 'スクリプトのオプション',
+  'options.command': 'コマンド',
   'options.reset': 'デフォルトに戻す',
   'options.reading': 'スクリプトヘッダーを読み込み中…',
   'options.none': 'オプションはありません。スクリプトの先頭に {description} と {option} の行を追加すると、ここにフォームが表示されます。',
@@ -134,4 +135,14 @@ export const ja: Messages = {
   'check.nan': '"{value}" は数値ではありません',
   'check.min': '{limit} 以上にしてください',
   'check.max': '{limit} 以下にしてください',
+  'check.required': '必須です',
+
+  // sudo password prompt
+  'password.title': 'パスワードが必要です',
+  'password.body': '{name} が sudo を実行しています。続行するにはパスワードを入力してください。',
+  'password.placeholder': 'パスワード',
+  'password.note': 'パスワードは sudo にのみ渡され、保存やログ記録はされません。キャンセルするとこの sudo は失敗します。',
+  'password.insecure': 'このページは HTTPS を使用していません。パスワードは暗号化されずにネットワークを通過します。',
+  'password.cancel': 'キャンセル',
+  'password.ok': 'OK',
 }

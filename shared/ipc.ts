@@ -27,6 +27,8 @@ export const IpcChannel = {
   ProvisionRun: 'provision:run',
   ProvisionStop: 'provision:stop',
   ProvisionDownload: 'provision:download',
+  ProvisionPasswordPending: 'provision:password-pending',
+  ProvisionPasswordAnswer: 'provision:password-answer',
   UpdateCheck: 'update:check',
   UpdateDownload: 'update:download',
   UpdateCancel: 'update:cancel',
@@ -39,6 +41,8 @@ export const IpcChannel = {
   ProvisionOutput: 'provision:output',
   ProvisionExit: 'provision:exit',
   ProvisionDownloadProgress: 'provision:download-progress',
+  ProvisionPasswordRequest: 'provision:password-request',
+  ProvisionPasswordDone: 'provision:password-done',
   UpdateAvailable: 'update:available',
   UpdateProgress: 'update:progress',
   UpdateError: 'update:error',
@@ -55,6 +59,8 @@ export const PUSH_CHANNELS: readonly IpcChannelName[] = [
   IpcChannel.ProvisionOutput,
   IpcChannel.ProvisionExit,
   IpcChannel.ProvisionDownloadProgress,
+  IpcChannel.ProvisionPasswordRequest,
+  IpcChannel.ProvisionPasswordDone,
   IpcChannel.UpdateAvailable,
   IpcChannel.UpdateProgress,
   IpcChannel.UpdateError,
@@ -184,6 +190,29 @@ export interface ProvisionListResult {
  */
 export type ProvisionOptionType = 'string' | 'number' | 'bool' | 'select'
 
+/**
+ * A `# @command NAME ["Label"] [args:WORDS] [-- help]` header line: one entry of
+ * the form's Command picker. The script runs as `bash script <args...> <option args...>`.
+ */
+export interface ProvisionCommand {
+  name: string
+  label: string
+  help?: string
+  /** Leading arguments: `[name]` unless the header gives `args:`. */
+  args: string[]
+}
+
+/**
+ * `if:NAME=a|b` (or `if:NAME!=a|b`) after an option's default: the option is
+ * shown, and passed to the script, only while option NAME's value is (or is
+ * not) one of the listed values.
+ */
+export interface ProvisionCondition {
+  name: string
+  negate: boolean
+  values: string[]
+}
+
 export interface ProvisionOption {
   /** Environment variable name. */
   name: string
@@ -197,6 +226,14 @@ export interface ProvisionOption {
   /** `number` only. */
   min?: number
   max?: number
+  /** Show only while every condition holds; see `ProvisionCondition`. */
+  when?: ProvisionCondition[]
+  /** `for:a|b` / `for:!a|b`: the commands this option belongs to. */
+  commands?: { negate: boolean; names: string[] }
+  /** `required` (always) or `required:a|b` (for those commands): must not be empty. */
+  required?: boolean | string[]
+  /** `arg:WORDS`: passed as these command-line words (`{}` = the value) instead of as an environment variable. */
+  arg?: string[]
 }
 
 /** What a script's header comment declares. See `shared/scriptHeader.ts` for the syntax. */
@@ -206,6 +243,10 @@ export interface ProvisionScriptInfo {
   title?: string
   /** `# @description` lines joined with newlines. */
   description?: string
+  /** `# @command` lines, in order; the first is the default. */
+  commands?: ProvisionCommand[]
+  /** The command `options` were picked for (see `describe`). */
+  command?: string
   options: ProvisionOption[]
   /** Header lines that could not be parsed, with line numbers. */
   warnings: string[]
@@ -233,6 +274,21 @@ export interface ProvisionExit {
   signal: string | null
   /** ms the script ran for */
   durationMs: number
+}
+
+/** A running script's `sudo` wants a password (see `backend/askpass.ts`). */
+export interface ProvisionPasswordRequest {
+  runId: number
+  requestId: string
+  /** Script file name. */
+  name: string
+  /** sudo's prompt, e.g. `[sudo] password for alice: `. */
+  prompt: string
+}
+
+/** A password request was answered, cancelled, or its script ended. */
+export interface ProvisionPasswordDone {
+  requestId: string
 }
 
 /** Download a file or folder from a GitHub repository into a local folder. */
@@ -307,19 +363,32 @@ export interface AmphixApi {
     /** Open the folder in the system file manager. Desktop only (no-op on web). */
     openDir(dir: string): Promise<void>
     list(dir: string): Promise<ProvisionListResult>
-    /** Parse the header comment of `<dir>/<name>` for its title, description and options. */
-    describe(dir: string, name: string): Promise<ProvisionScriptInfo>
     /**
-     * Run `<dir>/<name>` with bash, passing `values` as environment variables.
-     * Values are checked against the script's declared options. Only one script runs at a time.
+     * Read the header comment of `<dir>/<name>` from disk: title, description,
+     * commands, and the options `command` uses (default: the first command).
      */
-    run(dir: string, name: string, values?: ProvisionValues): Promise<ProvisionRunResult>
+    describe(dir: string, name: string, command?: string): Promise<ProvisionScriptInfo>
+    /**
+     * Run `<dir>/<name>` with bash for `command`: the header is read again and
+     * `values` become command-line arguments (`arg:`) or environment variables.
+     * Values are checked against the declared options. Only one script runs at a time.
+     */
+    run(dir: string, name: string, values?: ProvisionValues, command?: string): Promise<ProvisionRunResult>
     stop(runId: number): Promise<void>
     /** Fetch a branch's file/folder from GitHub into `destDir`, overwriting existing files. */
     download(request: ProvisionDownloadRequest): Promise<ProvisionDownloadResult>
     onDownloadProgress(listener: (message: string) => void): Unsubscribe
     onOutput(listener: (output: ProvisionOutput) => void): Unsubscribe
     onExit(listener: (exit: ProvisionExit) => void): Unsubscribe
+    /** Password prompts still waiting for an answer. */
+    pendingPasswords(): Promise<ProvisionPasswordRequest[]>
+    /**
+     * Answer a password prompt; `undefined` cancels it. Resolves `false` when the
+     * prompt is no longer open. The password is passed to sudo and not stored.
+     */
+    answerPassword(requestId: string, password?: string): Promise<boolean>
+    onPasswordRequest(listener: (request: ProvisionPasswordRequest) => void): Unsubscribe
+    onPasswordDone(listener: (done: ProvisionPasswordDone) => void): Unsubscribe
   }
   /** Desktop only: on web, `check()` reports that updates are unavailable. */
   updater: {

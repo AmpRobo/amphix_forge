@@ -8,9 +8,10 @@ import type {
   ProvisionScriptInfo,
   ProvisionValues,
 } from '@shared/ipc'
-import { checkIssue } from '@shared/scriptHeader'
+import { buildInvocation, checkIssue, optionIssue, visibleOptions } from '@shared/scriptHeader'
 import { FolderPicker } from '@/components/FolderPicker'
 import { FolderIcon, ScriptIcon, UpIcon } from '@/components/icons'
+import { Select } from '@/components/Select'
 import { Button, Card, cx } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { isWeb } from '@/platform'
@@ -18,6 +19,8 @@ import { isWeb } from '@/platform'
 const DIR_STORAGE_KEY = 'amphix.provision.dir'
 const GITHUB_STORAGE_KEY = 'amphix.provision.github'
 const VALUES_STORAGE_KEY = 'amphix.provision.values'
+/** Saved alongside a script's option values: its last-used command (not a valid option name). */
+const COMMAND_KEY = '@command'
 const MAX_OUTPUT_CHUNKS = 5000
 
 interface Run {
@@ -174,7 +177,7 @@ function GitHubDownload({
 
 // ---------------------------------------------------------------- script options
 
-/** Last-used option values, keyed by absolute script path. */
+/** Last-used option values (and `@command`), keyed by absolute script path. */
 function loadSavedValues(script: string): ProvisionValues {
   try {
     const all = JSON.parse(localStorage.getItem(VALUES_STORAGE_KEY) ?? '{}') as Record<string, ProvisionValues>
@@ -191,7 +194,8 @@ function saveValues(script: string, values: ProvisionValues) {
   } catch {
     // start over
   }
-  all[script] = values
+  // Merge: each command shows only its own options, so keep the others' values.
+  all[script] = { ...all[script], ...values }
   localStorage.setItem(VALUES_STORAGE_KEY, JSON.stringify(all))
 }
 
@@ -254,13 +258,16 @@ function OptionField({
     )
   } else if (option.type === 'select') {
     control = (
-      <select id={id} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={cx(inputClass, border)}>
-        {option.choices?.map((c) => (
-          <option key={c} value={c}>
-            {c}
-          </option>
-        ))}
-      </select>
+      <Select
+        id={id}
+        value={value}
+        options={(option.choices ?? []).map((c) => ({ value: c }))}
+        disabled={disabled}
+        invalid={!!error}
+        onChange={onChange}
+        className={cx(inputClass, border)}
+        listClassName='font-mono text-xs'
+      />
     )
   } else {
     control = (
@@ -293,6 +300,38 @@ function OptionField({
   )
 }
 
+/** The `@command` picker: switching re-reads the header for that command's options. */
+function CommandField({
+  info,
+  disabled,
+  onCommand,
+}: {
+  info: ProvisionScriptInfo
+  disabled: boolean
+  onCommand: (command: string) => void
+}) {
+  const { t } = useI18n()
+  const current = info.commands?.find((c) => c.name === info.command)
+  return (
+    <div className='flex min-w-0 flex-col gap-1'>
+      <label htmlFor='provision-command' className='flex items-baseline justify-between gap-2'>
+        <span className='truncate text-xs font-medium text-ink-200'>{t('options.command')}</span>
+        <code className='shrink-0 text-[10px] text-ink-600'>@command</code>
+      </label>
+      <Select
+        id='provision-command'
+        value={info.command ?? ''}
+        options={(info.commands ?? []).map((c) => ({ value: c.name, label: c.label === c.name ? c.name : `${c.name} — ${c.label}` }))}
+        disabled={disabled}
+        onChange={onCommand}
+        className={cx(inputClass, 'border-ink-700 focus:border-accent')}
+        listClassName='font-mono text-xs'
+      />
+      {current?.help && <span className='text-[11px] text-ink-400'>{current.help}</span>}
+    </div>
+  )
+}
+
 function ScriptOptions({
   name,
   info,
@@ -300,6 +339,7 @@ function ScriptOptions({
   errors,
   disabled,
   onChange,
+  onCommand,
   onReset,
 }: {
   name: string
@@ -308,10 +348,14 @@ function ScriptOptions({
   errors: Record<string, string>
   disabled: boolean
   onChange: (name: string, value: string) => void
+  onCommand: (command: string) => void
   onReset: () => void
 }) {
   const { t, rich } = useI18n()
   const hasOptions = !!info?.options.length
+  const hasCommands = !!info?.commands?.length
+  // Only the options that apply to the current values (see `if:` in the header).
+  const shown = info ? visibleOptions(info.options, values) : []
   return (
     <section aria-label={t('options.label')} className='min-h-0 overflow-auto border-t border-ink-800 px-4 py-3'>
       <header className='mb-2 flex items-center justify-between gap-3'>
@@ -325,9 +369,10 @@ function ScriptOptions({
       {!info && <p className='text-sm text-ink-400'>{t('options.reading')}</p>}
       {info && !info.ok && <p className='text-sm text-danger'>{info.message}</p>}
       {info?.description && <p className='mb-3 whitespace-pre-line text-sm text-ink-200'>{info.description}</p>}
-      {hasOptions && (
+      {(hasOptions || hasCommands) && (
         <div className='grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3'>
-          {info.options.map((o) => (
+          {hasCommands && <CommandField info={info} disabled={disabled} onCommand={onCommand} />}
+          {shown.map((o) => (
             <OptionField
               key={o.name}
               option={o}
@@ -339,7 +384,7 @@ function ScriptOptions({
           ))}
         </div>
       )}
-      {info?.ok && !hasOptions && !info.description && (
+      {info?.ok && !hasOptions && !hasCommands && !info.description && (
         <p className='text-xs text-ink-400'>
           {rich('options.none', {
             description: <code className='text-ink-200'># @description …</code>,
@@ -376,6 +421,8 @@ export function Provision() {
   const [downloading, setDownloading] = useState(false)
   const [info, setInfo] = useState<ProvisionScriptInfo>()
   const [values, setValues] = useState<ProvisionValues>({})
+  // Ignores `describe` answers that a newer request (e.g. a quick command switch) superseded.
+  const describeSeq = useRef(0)
   const runIdRef = useRef<number | undefined>(undefined)
   // While `run()` is in flight the run id is unknown; output and exit events that
   // arrive in that window belong to the new run (only one script runs at a time).
@@ -387,21 +434,36 @@ export function Provision() {
   const selectedPath = scripts.find((s) => s.name === selected)?.path
 
   const optionErrors: Record<string, string> = {}
-  for (const o of info?.options ?? []) {
-    const issue = checkIssue(o, values[o.name] ?? o.default)
+  // Hidden options are not passed to the script, so they cannot block a run.
+  for (const o of info ? visibleOptions(info.options, values) : []) {
+    const issue = optionIssue(o, values[o.name] ?? o.default, info?.command)
     if (issue) optionErrors[o.name] = t(`check.${issue.code}`, { ...issue })
   }
   const hasOptionErrors = Object.keys(optionErrors).length > 0
 
-  const loadInfo = useCallback(async () => {
-    if (!dir || !selected || !selectedPath) {
-      setInfo(undefined)
-      return
-    }
-    const next = await window.amphix.provision.describe(dir, selected)
-    setInfo(next)
-    setValues(initialValues(next.options, loadSavedValues(selectedPath)))
-  }, [dir, selected, selectedPath])
+  /** Read the header from disk for `command` (default: the last-used one) and fill the form. */
+  const loadInfo = useCallback(
+    async (command?: string) => {
+      if (!dir || !selected || !selectedPath) {
+        setInfo(undefined)
+        return
+      }
+      const seq = ++describeSeq.current
+      const saved = loadSavedValues(selectedPath)
+      const next = await window.amphix.provision.describe(dir, selected, command ?? saved[COMMAND_KEY])
+      if (seq !== describeSeq.current) return
+      setInfo(next)
+      setValues(initialValues(next.options, saved))
+    },
+    [dir, selected, selectedPath],
+  )
+
+  const changeCommand = (command: string) => {
+    if (selectedPath) saveValues(selectedPath, { [COMMAND_KEY]: command })
+    // Show the choice at once; the options follow when the header has been re-read.
+    setInfo((prev) => prev && { ...prev, command })
+    void loadInfo(command)
+  }
 
   useEffect(() => {
     setInfo(undefined)
@@ -475,23 +537,29 @@ export function Provision() {
     // Double-clicking another script runs it with its saved values / defaults,
     // since the form only shows the selected script.
     let runValues = values
+    let runInfo = info
     if (name !== selected) {
       const script = scripts.find((s) => s.name === name)
-      const other = await window.amphix.provision.describe(dir, name)
-      runValues = initialValues(other.options, script ? loadSavedValues(script.path) : {})
+      const saved = script ? loadSavedValues(script.path) : {}
+      runInfo = await window.amphix.provision.describe(dir, name, saved[COMMAND_KEY])
+      runValues = initialValues(runInfo.options, saved)
     } else if (hasOptionErrors) {
       return
     }
+    const runCommand = runInfo?.command
 
-    const preview = Object.entries(runValues)
-      .map(([k, v]) => `${k}=${shellQuote(v)} `)
-      .join('')
+    // What the backend will run (it re-reads the header and builds the same thing).
+    const invocation = runInfo ? buildInvocation(runInfo, runCommand, runValues) : { env: {}, args: [] }
+    const preview =
+      Object.entries(invocation.env)
+        .map(([k, v]) => `${k}=${shellQuote(v)} `)
+        .join('') + ['bash', name, ...invocation.args].map(shellQuote).join(' ')
     startingRef.current = true
     earlyExitRef.current = undefined
     setStarting(true)
     setRun(undefined)
-    setOutput([{ runId: -1, stream: 'stdout', data: `$ ${preview}bash ${shellQuote(name)}\n` }])
-    const result = await window.amphix.provision.run(dir, name, runValues).finally(() => {
+    setOutput([{ runId: -1, stream: 'stdout', data: `$ ${preview}\n` }])
+    const result = await window.amphix.provision.run(dir, name, runValues, runCommand).finally(() => {
       startingRef.current = false
     })
     setStarting(false)
@@ -685,6 +753,7 @@ export function Provision() {
                 errors={optionErrors}
                 disabled={running || downloading}
                 onChange={changeValue}
+                onCommand={changeCommand}
                 onReset={resetValues}
               />
             )}

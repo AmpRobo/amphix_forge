@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { RobotCommand } from '@shared/ipc'
 import { JointChart } from '@/components/JointChart'
 import { JointTable } from '@/components/JointTable'
+import { Select } from '@/components/Select'
 import { Button, Card, ConnectionBadge, EmptyState, Stat } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { useRobots } from '@/state/robots'
@@ -30,18 +31,14 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
     <div className='flex flex-col gap-4'>
       <header className='flex flex-wrap items-center justify-between gap-3'>
         <div className='flex items-center gap-3'>
-          <select
+          <Select
             value={descriptor.id}
-            onChange={(e) => select(e.target.value)}
+            options={robots.map((r) => ({ value: r.descriptor.id, label: r.descriptor.name }))}
+            onChange={select}
             className='rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-base font-semibold'
+            listClassName='text-sm'
             aria-label={t('dashboard.activeRobot')}
-          >
-            {robots.map((r) => (
-              <option key={r.descriptor.id} value={r.descriptor.id}>
-                {r.descriptor.name}
-              </option>
-            ))}
-          </select>
+          />
           <ConnectionBadge state={state} />
           <span className='font-mono text-xs text-ink-400'>{descriptor.address}</span>
         </div>

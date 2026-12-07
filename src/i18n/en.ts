@@ -131,6 +131,7 @@ export const en = {
   'github.failed': 'Download failed: {message}',
   'github.unknownError': 'unknown error',
   'options.label': 'Script options',
+  'options.command': 'Command',
   'options.reset': 'Reset to defaults',
   'options.reading': 'Reading script header…',
   'options.none': 'No options. Add {description} and {option} lines to the top of the script to get a form here.',
@@ -140,6 +141,16 @@ export const en = {
   'check.nan': '"{value}" is not a number',
   'check.min': 'must be ≥ {limit}',
   'check.max': 'must be ≤ {limit}',
+  'check.required': 'is required',
+
+  // sudo password prompt
+  'password.title': 'Password required',
+  'password.body': '{name} is running sudo and needs your password to continue.',
+  'password.placeholder': 'Password',
+  'password.note': 'Passed to sudo only; never saved or logged. Cancel makes this sudo call fail.',
+  'password.insecure': 'This page is not using HTTPS: the password crosses the network unencrypted.',
+  'password.cancel': 'Cancel',
+  'password.ok': 'OK',
 }
 
 export type MessageKey = keyof typeof en

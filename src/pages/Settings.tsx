@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo, UpdateAvailability, UpdateProgress } from '@shared/ipc'
+import { Select } from '@/components/Select'
 import { Button, Card } from '@/components/ui'
 import { LANGUAGES, useI18n, type Lang, type MessageKey, type Params } from '@/i18n'
 import { isWeb } from '@/platform'
@@ -83,18 +84,14 @@ function LanguagePicker() {
     <Card title={t('settings.language')}>
       <div className='flex items-center justify-between gap-4'>
         <span className='text-sm text-ink-400'>{t('settings.languageHint')}</span>
-        <select
+        <Select
           value={lang}
-          onChange={(e) => setLang(e.target.value as Lang)}
+          options={LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          onChange={(v) => setLang(v as Lang)}
           aria-label={t('settings.language')}
           className='rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-sm'
-        >
-          {LANGUAGES.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.label}
-            </option>
-          ))}
-        </select>
+          listClassName='text-sm'
+        />
       </div>
     </Card>
   )
