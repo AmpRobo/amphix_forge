@@ -2,7 +2,7 @@
 export const en = {
   // Sidebar / shell
   'nav.dashboard': 'Dashboard',
-  'nav.robots': 'Vehicles',
+  'nav.robots': 'Robots',
   'nav.logs': 'Logs',
   'nav.provision': 'Provision',
   'nav.settings': 'Settings',
@@ -42,8 +42,8 @@ export const en = {
   'mode.homing': 'HOMING',
   'mode.estop': 'E-STOP',
 
-  // Vehicles
-  'robots.title': 'Vehicles',
+  // Robots
+  'robots.title': 'Robots',
   'robots.subtitle': 'Registered devices and their transport links.',
   'robots.add': '+ Add robot',
   'robots.addSoon': 'Coming soon: serial / TCP / ROS 2 discovery',
