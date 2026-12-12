@@ -18,6 +18,9 @@ export const IpcChannel = {
   RobotConnect: 'robot:connect',
   RobotDisconnect: 'robot:disconnect',
   RobotCommand: 'robot:command',
+  RobotDiscover: 'robot:discover',
+  RobotAdd: 'robot:add',
+  RobotRemove: 'robot:remove',
   LogHistory: 'log:history',
   ProvisionDefaultDir: 'provision:default-dir',
   ProvisionChooseDir: 'provision:choose-dir',
@@ -36,6 +39,7 @@ export const IpcChannel = {
 
   // push events (main -> renderer, webContents.send)
   RobotStatus: 'robot:status',
+  RobotListChanged: 'robot:list-changed',
   TelemetryFrame: 'telemetry:frame',
   LogEntry: 'log:entry',
   ProvisionOutput: 'provision:output',
@@ -54,6 +58,7 @@ export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel]
 /** Push channels (main -> renderer). Everything else in `IpcChannel` is request / response. */
 export const PUSH_CHANNELS: readonly IpcChannelName[] = [
   IpcChannel.RobotStatus,
+  IpcChannel.RobotListChanged,
   IpcChannel.TelemetryFrame,
   IpcChannel.LogEntry,
   IpcChannel.ProvisionOutput,
@@ -104,6 +109,12 @@ export interface RobotDescriptor {
   jointNames: string[]
   /** [min, max] in degrees per joint */
   jointLimits: [number, number][]
+  /** Added by the user (Robots > Add robot) and removable; built-in robots are not. */
+  removable?: boolean
+  /** Telemetry rate in Hz, when known. */
+  telemetryHz?: number
+  /** What `TelemetryFrame.temperature` measures, e.g. `CPU temp`; default: motor temperature. */
+  temperatureLabel?: string
 }
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -118,12 +129,12 @@ export interface TelemetryFrame {
   robotId: string
   /** ms since epoch */
   timestamp: number
-  /** joint positions in degrees, same order as `RobotDescriptor.jointNames` */
-  joints: number[]
-  /** 0..100 */
-  battery: number
-  /** degrees Celsius */
-  temperature: number
+  /** joint positions in degrees, same order as `RobotDescriptor.jointNames`; `null` = no data */
+  joints: (number | null)[]
+  /** 0..100; absent when the robot does not report it */
+  battery?: number
+  /** degrees Celsius; absent when the robot does not report it */
+  temperature?: number
   mode: RobotMode
 }
 
@@ -137,6 +148,42 @@ export type RobotCommand =
 
 export interface CommandResult {
   ok: boolean
+  message?: string
+}
+
+/** A robot running the `amphix_forge_bridge` ROS 2 node, reached over TCP. */
+export interface Ros2BridgeTarget {
+  /** IP address or host name. */
+  host: string
+  /** TCP port; default 47801. */
+  port?: number
+  /** The bridge's `auth_token`, if it has one. Stored in `<data-dir>/robots.json`. */
+  token?: string
+  /** Display name until the robot reports its own. */
+  name?: string
+}
+
+/** A bridge that answered a LAN discovery broadcast. */
+export interface DiscoveredRobot {
+  id: string
+  name: string
+  model: string
+  /** Address the reply came from (what the app connects to). */
+  host: string
+  /** The robot's own host name. */
+  hostname: string
+  port: number
+  rosDistro: string
+  domainId: number
+  /** The bridge wants a token. */
+  auth: boolean
+  /** Id of the registered robot at this address, if it is already added. */
+  registeredId?: string
+}
+
+export interface RobotAddResult {
+  ok: boolean
+  robot?: RobotDescriptor
   message?: string
 }
 
@@ -348,6 +395,14 @@ export interface AmphixApi {
     connect(robotId: string): Promise<RobotStatus>
     disconnect(robotId: string): Promise<RobotStatus>
     command(robotId: string, command: RobotCommand): Promise<CommandResult>
+    /** Broadcast on the LAN for `amphix_forge_bridge` nodes; resolves after `timeoutMs` (default 1500). */
+    discover(timeoutMs?: number): Promise<DiscoveredRobot[]>
+    /** Register a ROS 2 bridge robot (saved across restarts). Adding the same address again updates it. */
+    add(target: Ros2BridgeTarget): Promise<RobotAddResult>
+    /** Disconnect and forget a robot added with `add`. */
+    remove(robotId: string): Promise<CommandResult>
+    /** The robot list changed (added, removed, or a robot reported new details). */
+    onListChanged(listener: (robots: RobotDescriptor[]) => void): Unsubscribe
     onStatus(listener: (status: RobotStatus) => void): Unsubscribe
     onTelemetry(listener: (frame: TelemetryFrame) => void): Unsubscribe
   }

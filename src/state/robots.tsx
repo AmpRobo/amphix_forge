@@ -24,6 +24,7 @@ interface RobotsContextValue {
   select(robotId: string): void
   connect(robotId: string): Promise<void>
   disconnect(robotId: string): Promise<void>
+  remove(robotId: string): Promise<CommandResult>
   command(robotId: string, command: RobotCommand): Promise<CommandResult>
 }
 
@@ -47,11 +48,22 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
       setSelectedId((id) => id ?? list[0]?.id)
     })
 
+    const offList = window.amphix.robot.onListChanged((list) => {
+      setRobots((prev) =>
+        Object.fromEntries(
+          list.map((d) => [d.id, prev[d.id] ? { ...prev[d.id], descriptor: d } : { descriptor: d, state: 'disconnected' as const, history: [] }]),
+        ),
+      )
+      setOrder(list.map((d) => d.id))
+      setSelectedId((id) => (id && list.some((d) => d.id === id) ? id : list[0]?.id))
+    })
+
     const offStatus = window.amphix.robot.onStatus((status) => {
       setRobots((prev) => {
         const entry = prev[status.robotId]
         if (!entry) return prev
-        const disconnected = status.state === 'disconnected'
+        // A lost link ('error') must not leave stale readings on screen.
+        const disconnected = status.state === 'disconnected' || status.state === 'error'
         return {
           ...prev,
           [status.robotId]: {
@@ -89,6 +101,7 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelled = true
+      offList()
       offStatus()
       offTelemetry()
       if (raf.current !== null) cancelAnimationFrame(raf.current)
@@ -101,6 +114,7 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
   const disconnect = useCallback(async (robotId: string) => {
     await window.amphix.robot.disconnect(robotId)
   }, [])
+  const remove = useCallback((robotId: string) => window.amphix.robot.remove(robotId), [])
   const command = useCallback(
     (robotId: string, cmd: RobotCommand) => window.amphix.robot.command(robotId, cmd),
     [],
@@ -114,9 +128,10 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
       select: setSelectedId,
       connect,
       disconnect,
+      remove,
       command,
     }
-  }, [robots, order, selectedId, connect, disconnect, command])
+  }, [robots, order, selectedId, connect, disconnect, remove, command])
 
   return <RobotsContext.Provider value={value}>{children}</RobotsContext.Provider>
 }

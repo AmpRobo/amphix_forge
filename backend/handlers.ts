@@ -6,6 +6,7 @@ import {
   type ProvisionDownloadRequest,
   type ProvisionValues,
   type RobotCommand,
+  type Ros2BridgeTarget,
 } from '../shared/ipc'
 import { answerPasswordRequest, pendingPasswordRequests } from './askpass'
 import { getLogHistory } from './logger'
@@ -38,6 +39,7 @@ export interface CoreOptions {
  * (native folder picker, file manager, updater) are added by each host.
  */
 export function createCoreHandlers({ appInfo, dataDir }: CoreOptions): HandlerTable {
+  robotManager.configure(dataDir)
   return {
     [IpcChannel.AppGetInfo]: appInfo,
 
@@ -45,6 +47,9 @@ export function createCoreHandlers({ appInfo, dataDir }: CoreOptions): HandlerTa
     [IpcChannel.RobotConnect]: (robotId: string) => robotManager.connect(robotId),
     [IpcChannel.RobotDisconnect]: (robotId: string) => robotManager.disconnect(robotId),
     [IpcChannel.RobotCommand]: (robotId: string, command: RobotCommand) => robotManager.command(robotId, command),
+    [IpcChannel.RobotDiscover]: (timeoutMs?: number) => robotManager.discover(timeoutMs),
+    [IpcChannel.RobotAdd]: (target: Ros2BridgeTarget) => robotManager.add(target),
+    [IpcChannel.RobotRemove]: (robotId: string) => robotManager.remove(String(robotId)),
 
     [IpcChannel.LogHistory]: () => getLogHistory(),
 

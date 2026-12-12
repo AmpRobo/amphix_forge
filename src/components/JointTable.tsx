@@ -8,20 +8,30 @@ export function JointTable({
 }: {
   names: string[]
   limits: [number, number][]
-  values?: number[]
+  values?: (number | null)[]
 }) {
+  // Name column sized to the longest name (monospace), so long URDF joint names stay aligned.
+  const nameWidth = `${Math.min(30, Math.max(10, ...names.map((n) => n.length)))}ch`
   return (
     <ul className='space-y-2.5'>
       {names.map((name, i) => {
         const [min, max] = limits[i] ?? [-180, 180]
-        const value = values?.[i]
-        const pct = value === undefined ? 50 : ((value - min) / (max - min)) * 100
+        const value = values?.[i] ?? undefined
+        const pct = value === undefined ? 50 : Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100))
         const zero = ((0 - min) / (max - min)) * 100
         return (
-          <li key={name} className='grid grid-cols-[84px_1fr_72px] items-center gap-3 text-sm'>
-            <span className='font-mono text-xs text-ink-200'>{name}</span>
+          <li
+            key={`${i}:${name}`}
+            className='grid items-center gap-3 text-sm'
+            style={{ gridTemplateColumns: `${nameWidth} 1fr 72px` }}
+          >
+            <span className='truncate font-mono text-xs text-ink-200' title={name}>
+              {name}
+            </span>
             <div className='relative h-2 rounded-full bg-ink-800'>
-              <div className='absolute top-[-3px] h-[14px] w-px bg-ink-600' style={{ left: `${zero}%` }} />
+              {zero >= 0 && zero <= 100 && (
+                <div className='absolute top-[-3px] h-[14px] w-px bg-ink-600' style={{ left: `${zero}%` }} />
+              )}
               {value !== undefined && (
                 <div
                   className='absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-ink-900'

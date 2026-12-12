@@ -16,7 +16,7 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
     return <EmptyState title={t('dashboard.empty.title')}>{t('dashboard.empty.body')}</EmptyState>
   }
 
-  const { descriptor, state, latest, history } = selected
+  const { descriptor, state, message, latest, history } = selected
   const online = state === 'connected'
 
   const send = async (cmd: RobotCommand) => {
@@ -41,6 +41,7 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
           />
           <ConnectionBadge state={state} />
           <span className='font-mono text-xs text-ink-400'>{descriptor.address}</span>
+          {state === 'error' && message && <span className='text-xs text-danger'>{message}</span>}
         </div>
         {online ? (
           <Button onClick={() => disconnect(descriptor.id)}>{t('common.disconnect')}</Button>
@@ -69,12 +70,16 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
           tone={battery !== undefined && battery < 20 ? 'warn' : undefined}
         />
         <Stat
-          label={t('dashboard.motorTemp')}
+          label={descriptor.temperatureLabel ?? t('dashboard.motorTemp')}
           value={temp === undefined ? '—' : temp.toFixed(1)}
           unit={temp === undefined ? undefined : '°C'}
           tone={temp !== undefined && temp > 55 ? 'warn' : undefined}
         />
-        <Stat label={t('dashboard.telemetry')} value={online ? '20' : '—'} unit={online ? 'Hz' : undefined} />
+        <Stat
+          label={t('dashboard.telemetry')}
+          value={online ? String(descriptor.telemetryHz ?? 20) : '—'}
+          unit={online ? 'Hz' : undefined}
+        />
       </div>
 
       <div className='grid gap-4 xl:grid-cols-[1.4fr_1fr]'>
@@ -86,6 +91,9 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
           )}
         </Card>
         <Card title={t('dashboard.jointPositions')}>
+          {descriptor.jointNames.length === 0 && (
+            <p className='text-sm text-ink-400'>{online ? t('dashboard.noJoints') : t('dashboard.jointsAfterConnect')}</p>
+          )}
           <JointTable names={descriptor.jointNames} limits={descriptor.jointLimits} values={latest?.joints} />
         </Card>
       </div>
@@ -96,7 +104,7 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
             {t('dashboard.home')}
           </Button>
           <Button variant='primary' disabled={!online} onClick={() => send({ type: 'run' })}>
-            {t('dashboard.runDemo')}
+            {descriptor.transport === 'simulated' ? t('dashboard.runDemo') : t('dashboard.run')}
           </Button>
           <Button disabled={!online} onClick={() => send({ type: 'stop' })}>
             {t('dashboard.stop')}

@@ -30,13 +30,18 @@ export function JointChart({ history, jointNames }: { history: TelemetryFrame[];
             strokeWidth={1.6}
             strokeLinejoin='round'
             vectorEffect='non-scaling-stroke'
-            points={history.map((f, i) => `${x(i + offset).toFixed(1)},${y(f.joints[j]).toFixed(1)}`).join(' ')}
+            points={history
+              .flatMap((f, i) => {
+                const v = f.joints[j]
+                return typeof v === 'number' ? [`${x(i + offset).toFixed(1)},${y(v).toFixed(1)}`] : []
+              })
+              .join(' ')}
           />
         ))}
       </svg>
       <div className='mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-400'>
         {jointNames.map((name, j) => (
-          <span key={name} className='inline-flex items-center gap-1.5'>
+          <span key={`${j}:${name}`} className='inline-flex items-center gap-1.5'>
             <span className='h-0.5 w-3 rounded' style={{ background: JOINT_COLORS[j % JOINT_COLORS.length] }} />
             {name}
           </span>

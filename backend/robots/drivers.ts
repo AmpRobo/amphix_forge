@@ -12,6 +12,10 @@ export interface RobotDriver {
   command(command: RobotCommand): Promise<CommandResult>
   /** Register the telemetry sink. Called once by the RobotManager. */
   onTelemetry(listener: (frame: TelemetryFrame) => void): void
+  /** Optional: `descriptor` changed (the robot reported its name or joints). */
+  onDescriptorChanged?(listener: () => void): void
+  /** Optional: an established link dropped without `disconnect()` being called. */
+  onLinkLost?(listener: (message: string) => void): void
 }
 
 const TELEMETRY_HZ = 20
