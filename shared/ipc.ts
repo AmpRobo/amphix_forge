@@ -19,8 +19,9 @@ export const IpcChannel = {
   RobotDisconnect: 'robot:disconnect',
   RobotCommand: 'robot:command',
   RobotDiscover: 'robot:discover',
-  RobotAdd: 'robot:add',
-  RobotRemove: 'robot:remove',
+  BrokerList: 'broker:list',
+  BrokerAdd: 'broker:add',
+  BrokerRemove: 'broker:remove',
   LogHistory: 'log:history',
   ProvisionDefaultDir: 'provision:default-dir',
   ProvisionChooseDir: 'provision:choose-dir',
@@ -40,6 +41,7 @@ export const IpcChannel = {
   // push events (main -> renderer, webContents.send)
   RobotStatus: 'robot:status',
   RobotListChanged: 'robot:list-changed',
+  BrokerChanged: 'broker:changed',
   TelemetryFrame: 'telemetry:frame',
   LogEntry: 'log:entry',
   ProvisionOutput: 'provision:output',
@@ -59,6 +61,7 @@ export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel]
 export const PUSH_CHANNELS: readonly IpcChannelName[] = [
   IpcChannel.RobotStatus,
   IpcChannel.RobotListChanged,
+  IpcChannel.BrokerChanged,
   IpcChannel.TelemetryFrame,
   IpcChannel.LogEntry,
   IpcChannel.ProvisionOutput,
@@ -98,7 +101,7 @@ export interface AppInfo {
 
 // ---------------------------------------------------------------- robots
 
-export type RobotTransport = 'simulated' | 'serial' | 'tcp' | 'ros2'
+export type RobotTransport = 'simulated' | 'serial' | 'tcp' | 'ros2' | 'mqtt'
 
 export interface RobotDescriptor {
   id: string
@@ -109,8 +112,12 @@ export interface RobotDescriptor {
   jointNames: string[]
   /** [min, max] in degrees per joint */
   jointLimits: [number, number][]
-  /** Added by the user (Robots > Add robot) and removable; built-in robots are not. */
-  removable?: boolean
+  /** MQTT robots: the broker it was announced on. */
+  brokerId?: string
+  /** MQTT robots: presence from its retained `status` (last will = offline). */
+  online?: boolean
+  /** MQTT robots: last retained `state`, known without streaming telemetry. */
+  lastState?: RobotLastState
   /** Telemetry rate in Hz, when known. */
   telemetryHz?: number
   /** What `TelemetryFrame.temperature` measures, e.g. `CPU temp`; default: motor temperature. */
@@ -151,40 +158,63 @@ export interface CommandResult {
   message?: string
 }
 
-/** A robot running the `amphix_forge_bridge` ROS 2 node, reached over TCP. */
-export interface Ros2BridgeTarget {
-  /** IP address or host name. */
-  host: string
-  /** TCP port; default 47801. */
-  port?: number
-  /** The bridge's `auth_token`, if it has one. Stored in `<data-dir>/robots.json`. */
-  token?: string
-  /** Display name until the robot reports its own. */
+/** An MQTT broker that `amphix_forge_bridge` robots publish to. Robots on it appear automatically. */
+export interface BrokerConfig {
+  /** `mqtt://host[:1883]`, `mqtts://host[:8883]`, `ws://` / `wss://`, or just `host[:port]`. */
+  url: string
+  username?: string
+  /** Stored in `<data-dir>/brokers.json` (owner-only). */
+  password?: string
+  /** Display name; default: the URL's host. */
   name?: string
+  /** Topic namespace; default `amphix/v1`. Must match the bridges' `topic_prefix`. */
+  topicPrefix?: string
 }
 
-/** A bridge that answered a LAN discovery broadcast. */
+/** A configured broker as the UI sees it (never includes the password). */
+export interface BrokerInfo {
+  id: string
+  name: string
+  url: string
+  username?: string
+  topicPrefix: string
+  state: ConnectionState
+  message?: string
+  /** Robots this broker has announced. */
+  robotCount: number
+}
+
+export interface BrokerAddResult {
+  ok: boolean
+  broker?: BrokerInfo
+  message?: string
+}
+
+/** A bridge that answered a LAN discovery broadcast, and the broker it publishes to. */
 export interface DiscoveredRobot {
   id: string
   name: string
   model: string
-  /** Address the reply came from (what the app connects to). */
-  host: string
   /** The robot's own host name. */
   hostname: string
-  port: number
+  /** Address the reply came from. */
+  address: string
   rosDistro: string
   domainId: number
-  /** The bridge wants a token. */
-  auth: boolean
-  /** Id of the registered robot at this address, if it is already added. */
-  registeredId?: string
+  /** Broker the bridge uses, as reachable from this computer. */
+  brokerUrl: string
+  topicPrefix: string
+  /** Id of the configured broker with this URL and prefix, if it is already added. */
+  registeredBrokerId?: string
 }
 
-export interface RobotAddResult {
-  ok: boolean
-  robot?: RobotDescriptor
-  message?: string
+/** Last retained `state` a robot published: known even while not streaming telemetry. */
+export interface RobotLastState {
+  mode: RobotMode
+  battery?: number
+  temperature?: number
+  /** ms since epoch, robot clock */
+  timestamp: number
 }
 
 // ---------------------------------------------------------------- logs
@@ -395,16 +425,21 @@ export interface AmphixApi {
     connect(robotId: string): Promise<RobotStatus>
     disconnect(robotId: string): Promise<RobotStatus>
     command(robotId: string, command: RobotCommand): Promise<CommandResult>
-    /** Broadcast on the LAN for `amphix_forge_bridge` nodes; resolves after `timeoutMs` (default 1500). */
+    /** Broadcast on the LAN for `amphix_forge_bridge` nodes and the brokers they use; resolves after `timeoutMs` (default 1500). */
     discover(timeoutMs?: number): Promise<DiscoveredRobot[]>
-    /** Register a ROS 2 bridge robot (saved across restarts). Adding the same address again updates it. */
-    add(target: Ros2BridgeTarget): Promise<RobotAddResult>
-    /** Disconnect and forget a robot added with `add`. */
-    remove(robotId: string): Promise<CommandResult>
-    /** The robot list changed (added, removed, or a robot reported new details). */
+    /** The robot list changed (added, removed, or a robot reported new details / presence). */
     onListChanged(listener: (robots: RobotDescriptor[]) => void): Unsubscribe
     onStatus(listener: (status: RobotStatus) => void): Unsubscribe
     onTelemetry(listener: (frame: TelemetryFrame) => void): Unsubscribe
+  }
+  /** MQTT brokers; robots announced on them join the robot list by themselves. */
+  broker: {
+    list(): Promise<BrokerInfo[]>
+    /** Save and connect a broker. The same URL + prefix again updates its credentials / name. */
+    add(config: BrokerConfig): Promise<BrokerAddResult>
+    /** Disconnect and forget a broker; its robots leave the list. */
+    remove(brokerId: string): Promise<CommandResult>
+    onChanged(listener: (brokers: BrokerInfo[]) => void): Unsubscribe
   }
   log: {
     history(): Promise<LogEntry[]>

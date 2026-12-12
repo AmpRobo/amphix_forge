@@ -5,8 +5,8 @@ import {
   type AppInfo,
   type ProvisionDownloadRequest,
   type ProvisionValues,
+  type BrokerConfig,
   type RobotCommand,
-  type Ros2BridgeTarget,
 } from '../shared/ipc'
 import { answerPasswordRequest, pendingPasswordRequests } from './askpass'
 import { getLogHistory } from './logger'
@@ -48,8 +48,9 @@ export function createCoreHandlers({ appInfo, dataDir }: CoreOptions): HandlerTa
     [IpcChannel.RobotDisconnect]: (robotId: string) => robotManager.disconnect(robotId),
     [IpcChannel.RobotCommand]: (robotId: string, command: RobotCommand) => robotManager.command(robotId, command),
     [IpcChannel.RobotDiscover]: (timeoutMs?: number) => robotManager.discover(timeoutMs),
-    [IpcChannel.RobotAdd]: (target: Ros2BridgeTarget) => robotManager.add(target),
-    [IpcChannel.RobotRemove]: (robotId: string) => robotManager.remove(String(robotId)),
+    [IpcChannel.BrokerList]: () => robotManager.listBrokers(),
+    [IpcChannel.BrokerAdd]: (config: BrokerConfig) => robotManager.addBroker(config),
+    [IpcChannel.BrokerRemove]: (brokerId: string) => robotManager.removeBroker(String(brokerId)),
 
     [IpcChannel.LogHistory]: () => getLogHistory(),
 

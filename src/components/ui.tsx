@@ -69,7 +69,7 @@ export function ConnectionBadge({ state }: { state: ConnectionState }) {
   const { t } = useI18n()
   const s = stateStyles[state]
   return (
-    <span className='inline-flex items-center gap-1.5 rounded-full border border-ink-700 bg-ink-850 px-2.5 py-0.5 text-xs text-ink-200'>
+    <span className='inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-700 bg-ink-850 px-2.5 py-0.5 text-xs text-ink-200'>
       <span className={cx('h-1.5 w-1.5 rounded-full', s.dot)} />
       {t(s.label)}
     </span>

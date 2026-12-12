@@ -110,7 +110,7 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
             {t('dashboard.stop')}
           </Button>
           <div className='flex-1' />
-          {feedback && <span className='text-sm text-warn'>{feedback}</span>}
+          {online && feedback && <span className='text-sm text-warn'>{feedback}</span>}
           <Button variant='danger' disabled={!online} onClick={() => send({ type: 'estop' })} className='px-6'>
             {t('dashboard.estop')}
           </Button>

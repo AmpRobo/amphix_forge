@@ -21,11 +21,15 @@ export function createAmphixApi({ invoke, subscribe }: Transport): AmphixApi {
       disconnect: (robotId) => invoke(IpcChannel.RobotDisconnect, robotId),
       command: (robotId, command) => invoke(IpcChannel.RobotCommand, robotId, command),
       discover: (timeoutMs) => invoke(IpcChannel.RobotDiscover, timeoutMs),
-      add: (target) => invoke(IpcChannel.RobotAdd, target),
-      remove: (robotId) => invoke(IpcChannel.RobotRemove, robotId),
       onListChanged: (listener) => subscribe(IpcChannel.RobotListChanged, listener),
       onStatus: (listener) => subscribe(IpcChannel.RobotStatus, listener),
       onTelemetry: (listener) => subscribe(IpcChannel.TelemetryFrame, listener),
+    },
+    broker: {
+      list: () => invoke(IpcChannel.BrokerList),
+      add: (config) => invoke(IpcChannel.BrokerAdd, config),
+      remove: (brokerId) => invoke(IpcChannel.BrokerRemove, brokerId),
+      onChanged: (listener) => subscribe(IpcChannel.BrokerChanged, listener),
     },
     log: {
       history: () => invoke(IpcChannel.LogHistory),

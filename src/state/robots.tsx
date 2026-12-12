@@ -24,7 +24,6 @@ interface RobotsContextValue {
   select(robotId: string): void
   connect(robotId: string): Promise<void>
   disconnect(robotId: string): Promise<void>
-  remove(robotId: string): Promise<CommandResult>
   command(robotId: string, command: RobotCommand): Promise<CommandResult>
 }
 
@@ -114,7 +113,6 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
   const disconnect = useCallback(async (robotId: string) => {
     await window.amphix.robot.disconnect(robotId)
   }, [])
-  const remove = useCallback((robotId: string) => window.amphix.robot.remove(robotId), [])
   const command = useCallback(
     (robotId: string, cmd: RobotCommand) => window.amphix.robot.command(robotId, cmd),
     [],
@@ -128,10 +126,9 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
       select: setSelectedId,
       connect,
       disconnect,
-      remove,
       command,
     }
-  }, [robots, order, selectedId, connect, disconnect, remove, command])
+  }, [robots, order, selectedId, connect, disconnect, command])
 
   return <RobotsContext.Provider value={value}>{children}</RobotsContext.Provider>
 }

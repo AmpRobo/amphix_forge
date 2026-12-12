@@ -8,8 +8,8 @@ Built with **Electron + Vite + React + TypeScript + Tailwind CSS**, based on
 [electron-vite-react](https://github.com/electron-vite/electron-vite-react).
 
 > Status: early scaffold (v0.1.0). Two simulated arms are built in; ROS 2 robots
-> on the LAN connect through the `amphix_forge_bridge` node (see
-> [ROS 2 robots](#ros-2-robots)). Other transports plug in behind the same driver interface.
+> connect through an MQTT broker and the `amphix_forge_bridge` node (see
+> [ROS 2 robots](#ros-2-robots-over-mqtt)). Other transports plug in behind the same driver interface.
 
 ## Quick start
 
@@ -71,11 +71,12 @@ amphix_forge/
 │   ├── provision.ts          Lists and runs *.sh scripts from a chosen folder
 │   ├── github.ts             Downloads scripts from GitHub (unit tested)
 │   └── robots/
-│       ├── manager.ts        Robot registry, connection state, telemetry fan-out, robots.json
+│       ├── manager.ts        Robot registry, connection state, telemetry fan-out, brokers.json
 │       ├── drivers.ts        RobotDriver interface + SimulatedArmDriver
-│       ├── ros2Bridge.ts     Ros2BridgeDriver: TCP link to amphix_forge_bridge
-│       ├── discovery.ts      UDP broadcast scan for bridges
-│       ├── bridgeProtocol.ts Bridge wire format (unit tested)
+│       ├── mqttBroker.ts     One MQTT connection per broker: fleet subscriptions, watch, commands
+│       ├── mqttRobot.ts      MqttRobotDriver: a robot announced on a broker
+│       ├── discovery.ts      UDP broadcast scan: which broker each LAN robot uses
+│       ├── bridgeProtocol.ts MQTT topic layout and payloads (unit tested)
 │       └── simulation.ts     Pure 6-DOF arm simulation (unit tested)
 ├── electron/                 Desktop host
 │   ├── main/
@@ -142,24 +143,29 @@ Implement `RobotDriver` from `backend/robots/drivers.ts` (`connect`,
 `backend/robots/manager.ts`. Native modules such as `serialport` belong in
 `dependencies` so Vite keeps them external.
 
-## ROS 2 robots
+## ROS 2 robots over MQTT
 
 The app does not need ROS 2. Each robot runs the `amphix_forge_bridge` node
-(`asr_sdm_robo/src/asr_sdm_tools/amphix_forge_bridge`), which reads its ROS 2 topics
-and talks to the app over the LAN:
+(`asr_sdm_robo/src/asr_sdm_tools/amphix_forge_bridge`), which publishes to an MQTT broker; the
+app connects to the same broker. The broker can run on the robot (LAN) or on a shared server /
+in the cloud (remote access, several robots): both sides only connect outbound to it. Broker
+setup, ACLs and topics are described in the bridge's README.
 
-```bash
-# on the robot
-colcon build --packages-select amphix_forge_bridge && source install/setup.bash
-ros2 launch amphix_forge_bridge amphix_forge_bridge.launch.py auth_token:=<secret>
-```
+**Robots → Add broker**: the dialog broadcasts on UDP 47800 and lists LAN robots with the broker
+they use; pick one or type a broker address (`mqtt://host:1883`, `mqtts://host:8883`,
+`ws://` / `wss://`), add credentials, and every robot announced on that broker joins the robot
+list with its presence (online / offline, from the bridge's last will) and last known state.
+**Connect** starts its 20 Hz telemetry (the bridge only streams while an app is watching).
+Brokers and their passwords are saved in `<data-dir>/brokers.json` (owner-only). In the web
+version the MQTT connection and the LAN scan run on the server's machine.
 
-Then **Robots → Add robot**: the dialog broadcasts on UDP 47800 and lists the bridges
-that answer; add one (with its token, if set) or type an IP address, then **Connect**.
-Telemetry and commands use TCP 47801 (line-delimited JSON, protocol in
-`backend/robots/bridgeProtocol.ts` and the bridge's `include/amphix_forge_bridge/protocol.hpp`). Added robots are
-saved in `<data-dir>/robots.json` (owner-only, holds the tokens). In the web version the
-scan and the connection run from the server's machine, which must be on the robot's LAN.
+| Topic under `amphix/v1/robots/<id>/` | Used for |
+| --- | --- |
+| `info` (retained) | Name, model, joints, limits |
+| `status` (retained, last will) | Online / offline |
+| `state` (retained) | Last known mode / battery, shown in the robot list |
+| `telemetry` + `watch` | Dashboard stream, only while connected |
+| `command` → `result/<client>` | Home / Run / Stop / E-STOP and the bridge's reply |
 
 | Dashboard | ROS 2 source (bridge defaults) |
 | --- | --- |

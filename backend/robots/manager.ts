@@ -1,22 +1,26 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
   IpcChannel,
+  type BrokerAddResult,
+  type BrokerConfig,
+  type BrokerInfo,
   type CommandResult,
   type ConnectionState,
   type DiscoveredRobot,
-  type RobotAddResult,
   type RobotCommand,
   type RobotDescriptor,
+  type RobotLastState,
   type RobotStatus,
-  type Ros2BridgeTarget,
 } from '../../shared/ipc'
 import { broadcast } from '../events'
 import { createLogger } from '../logger'
-import { DEFAULT_BRIDGE_PORT, bridgeRobotId, validateTarget } from './bridgeProtocol'
+import { DEFAULT_TOPIC_PREFIX, isValidPrefix, normalizeBrokerUrl } from './bridgeProtocol'
 import { discoverBridges } from './discovery'
 import { SimulatedArmDriver, type RobotDriver } from './drivers'
-import { Ros2BridgeDriver } from './ros2Bridge'
+import { BrokerConnection, type BrokerSettings } from './mqttBroker'
+import { MqttRobotDriver } from './mqttRobot'
 import { JOINT_LIMITS } from './simulation'
 
 const log = createLogger('robot')
@@ -24,21 +28,30 @@ const log = createLogger('robot')
 const ARM_JOINTS = ['base', 'shoulder', 'elbow', 'wrist_1', 'wrist_2', 'wrist_3']
 const ARM_LIMITS = JOINT_LIMITS.map(([min, max]) => [min, max] as [number, number])
 
-/** One saved ROS 2 bridge robot in `<data-dir>/robots.json`. */
-interface SavedBridge {
-  host: string
-  port: number
-  token?: string
-  name?: string
-  model?: string
+const STORE_FILE = 'brokers.json'
+
+interface BrokerEntry {
+  connection: BrokerConnection
+  state: ConnectionState
+  message?: string
+  /** robot id on the broker -> driver */
+  robots: Map<string, MqttRobotDriver>
+  /** Presence / state that arrived before the robot's info. */
+  early: Map<string, { online?: boolean; state?: RobotLastState }>
 }
 
-const STORE_FILE = 'robots.json'
+/** Stable id for a broker URL + prefix, so robot ids survive restarts. */
+function brokerIdFor(url: string, prefix: string) {
+  return 'b' + createHash('sha1').update(`${url}|${prefix}`).digest('hex').slice(0, 8)
+}
 
 class RobotManager {
   private drivers = new Map<string, RobotDriver>()
   private states = new Map<string, ConnectionState>()
+  private brokers = new Map<string, BrokerEntry>()
   private storePath: string | null = null
+  private listTimer: NodeJS.Timeout | null = null
+  private brokerTimer: NodeJS.Timeout | null = null
 
   register(driver: RobotDriver) {
     const { id } = driver.descriptor
@@ -46,9 +59,7 @@ class RobotManager {
     this.states.set(id, 'disconnected')
     driver.onTelemetry((frame) => broadcast(IpcChannel.TelemetryFrame, frame))
     driver.onDescriptorChanged?.(() => {
-      if (this.drivers.get(id) !== driver) return
-      this.listChanged()
-      this.save()
+      if (this.drivers.get(id) === driver) this.listChanged()
     })
     driver.onLinkLost?.((message) => {
       if (this.drivers.get(id) !== driver) return
@@ -57,111 +68,39 @@ class RobotManager {
     })
   }
 
-  /** Load the robots the user added. Call once with the host's data folder. */
-  configure(dataDir: string) {
-    if (this.storePath) return
-    this.storePath = path.join(dataDir, STORE_FILE)
-    let saved: SavedBridge[] = []
-    try {
-      const data = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as { robots?: unknown }
-      saved = Array.isArray(data.robots) ? (data.robots as SavedBridge[]) : []
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log.warn(`Could not read ${this.storePath}: ${(err as Error).message}`)
+  /** Remove `driver` (only if it is still the one registered under its id) and stop it. */
+  private async unregister(driver: RobotDriver) {
+    const { id } = driver.descriptor
+    if (this.drivers.get(id) !== driver) {
+      await driver.disconnect()
+      return
     }
-    for (const entry of saved) {
-      const port = Number(entry?.port ?? DEFAULT_BRIDGE_PORT)
-      const host = typeof entry?.host === 'string' ? entry.host.trim() : ''
-      if (validateTarget(host, port)) continue
-      this.registerBridge(host, port, entry)
-    }
-    if (saved.length) this.listChanged()
-  }
-
-  private registerBridge(host: string, port: number, entry: Omit<SavedBridge, 'host' | 'port'>): Ros2BridgeDriver {
-    const driver = new Ros2BridgeDriver(
-      {
-        id: bridgeRobotId(host, port),
-        name: entry.name || host,
-        model: entry.model || 'ROS 2 robot',
-        transport: 'ros2',
-        address: `${host.includes(':') ? `[${host}]` : host}:${port}`,
-        jointNames: [],
-        jointLimits: [],
-        removable: true,
-      },
-      { host, port, token: entry.token || undefined },
-    )
-    this.register(driver)
-    return driver
-  }
-
-  private save() {
-    if (!this.storePath) return
-    const robots: SavedBridge[] = []
-    for (const driver of this.drivers.values()) {
-      if (!(driver instanceof Ros2BridgeDriver)) continue
-      const { host, port, token } = driver.target
-      robots.push({ host, port, token, name: driver.descriptor.name, model: driver.descriptor.model })
-    }
-    try {
-      fs.mkdirSync(path.dirname(this.storePath), { recursive: true })
-      // Holds bridge tokens: owner-only.
-      fs.writeFileSync(this.storePath, JSON.stringify({ version: 1, robots }, null, 2) + '\n', { mode: 0o600 })
-    } catch (err) {
-      log.error(`Could not save ${this.storePath}: ${(err as Error).message}`)
-    }
-  }
-
-  private listChanged() {
-    broadcast(IpcChannel.RobotListChanged, this.list())
-  }
-
-  async discover(timeoutMs?: number): Promise<DiscoveredRobot[]> {
-    const found = await discoverBridges({ timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : undefined })
-    log.info(`LAN scan: ${found.length} bridge(s) found`)
-    return found.map((robot) => {
-      const id = bridgeRobotId(robot.host, robot.port)
-      return this.drivers.has(id) ? { ...robot, registeredId: id } : robot
-    })
-  }
-
-  add(target: Ros2BridgeTarget): RobotAddResult {
-    const host = typeof target?.host === 'string' ? target.host.trim().replace(/^\[(.*)\]$/, '$1') : ''
-    const port = target?.port === undefined || target.port === null ? DEFAULT_BRIDGE_PORT : Number(target.port)
-    const error = validateTarget(host, port)
-    if (error) return { ok: false, message: error }
-    const token = typeof target.token === 'string' && target.token ? target.token : undefined
-    const name = typeof target.name === 'string' ? target.name.trim().slice(0, 120) : ''
-
-    const id = bridgeRobotId(host, port)
-    const existing = this.drivers.get(id)
-    if (existing instanceof Ros2BridgeDriver) {
-      existing.update({ name: name || undefined }, token ?? existing.target.token)
-      log.info(`Updated ${existing.descriptor.name} (${existing.descriptor.address})`)
-    } else {
-      const driver = this.registerBridge(host, port, { token, name })
-      log.info(`Added ${driver.descriptor.name} (${driver.descriptor.address})`)
-    }
-    this.save()
-    this.listChanged()
-    return { ok: true, robot: this.drivers.get(id)!.descriptor }
-  }
-
-  async remove(robotId: string): Promise<CommandResult> {
-    const driver = this.drivers.get(robotId)
-    if (!driver) return { ok: false, message: `Unknown robot "${robotId}"` }
-    if (!driver.descriptor.removable) return { ok: false, message: `${driver.descriptor.name} is built in and cannot be removed.` }
+    this.drivers.delete(id)
+    this.states.delete(id)
     await driver.disconnect()
-    this.drivers.delete(robotId)
-    this.states.delete(robotId)
-    log.info(`Removed ${driver.descriptor.name}`)
-    this.save()
+    broadcast(IpcChannel.RobotStatus, { robotId: id, state: 'disconnected' } satisfies RobotStatus)
     this.listChanged()
-    return { ok: true }
   }
 
   list(): RobotDescriptor[] {
     return [...this.drivers.values()].map((d) => d.descriptor)
+  }
+
+  /** Coalesce list broadcasts: presence / state updates can come in bursts. */
+  private listChanged() {
+    if (this.listTimer) return
+    this.listTimer = setTimeout(() => {
+      this.listTimer = null
+      broadcast(IpcChannel.RobotListChanged, this.list())
+    }, 50)
+  }
+
+  private brokersChanged() {
+    if (this.brokerTimer) return
+    this.brokerTimer = setTimeout(() => {
+      this.brokerTimer = null
+      broadcast(IpcChannel.BrokerChanged, this.listBrokers())
+    }, 50)
   }
 
   private setState(robotId: string, state: ConnectionState, message?: string): RobotStatus {
@@ -209,6 +148,189 @@ class RobotManager {
 
   async disconnectAll() {
     await Promise.all([...this.drivers.values()].map((d) => d.disconnect()))
+    await Promise.all([...this.brokers.values()].map((b) => b.connection.stop()))
+  }
+
+  // ------------------------------------------------------------ brokers
+
+  /** Load and connect the saved brokers. Call once with the host's data folder. */
+  configure(dataDir: string) {
+    if (this.storePath) return
+    this.storePath = path.join(dataDir, STORE_FILE)
+    let saved: unknown[] = []
+    try {
+      const data = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as { brokers?: unknown }
+      saved = Array.isArray(data.brokers) ? data.brokers : []
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log.warn(`Could not read ${this.storePath}: ${(err as Error).message}`)
+    }
+    for (const entry of saved) {
+      const settings = this.validate(entry as BrokerConfig)
+      if ('error' in settings) log.warn(`Skipping saved broker: ${settings.error}`)
+      else this.startBroker(settings)
+    }
+  }
+
+  listBrokers(): BrokerInfo[] {
+    return [...this.brokers.entries()].map(([id, b]) => {
+      const { name, url, username, topicPrefix } = b.connection.settings
+      return { id, name, url, username, topicPrefix, state: b.state, message: b.message, robotCount: b.robots.size }
+    })
+  }
+
+  async addBroker(config: BrokerConfig): Promise<BrokerAddResult> {
+    const settings = this.validate(config)
+    if ('error' in settings) return { ok: false, message: settings.error }
+    const existing = this.brokers.get(settings.id)
+    if (existing) {
+      // Keep the saved password when the form left it empty.
+      if (!config.password) settings.password = existing.connection.settings.password
+      await this.stopBroker(settings.id)
+      log.info(`Updated broker ${settings.name} (${settings.url})`)
+    } else {
+      log.info(`Added broker ${settings.name} (${settings.url})`)
+    }
+    this.startBroker(settings)
+    this.save()
+    return { ok: true, broker: this.listBrokers().find((b) => b.id === settings.id) }
+  }
+
+  async removeBroker(brokerId: string): Promise<CommandResult> {
+    const entry = this.brokers.get(brokerId)
+    if (!entry) return { ok: false, message: `Unknown broker "${brokerId}"` }
+    await this.stopBroker(brokerId)
+    log.info(`Removed broker ${entry.connection.settings.name}`)
+    this.save()
+    this.brokersChanged()
+    return { ok: true }
+  }
+
+  async discover(timeoutMs?: number): Promise<DiscoveredRobot[]> {
+    const found = await discoverBridges({ timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : undefined })
+    log.info(`LAN scan: ${found.length} bridge(s) found`)
+    return found.map((robot) => {
+      const id = brokerIdFor(robot.brokerUrl, robot.topicPrefix)
+      return this.brokers.has(id) ? { ...robot, registeredBrokerId: id } : robot
+    })
+  }
+
+  private validate(config: BrokerConfig): BrokerSettings | { error: string } {
+    if (!config || typeof config.url !== 'string') return { error: 'Missing broker URL.' }
+    const normalized = normalizeBrokerUrl(config.url)
+    if ('error' in normalized) return normalized
+    const topicPrefix = (typeof config.topicPrefix === 'string' && config.topicPrefix.trim()) || DEFAULT_TOPIC_PREFIX
+    if (!isValidPrefix(topicPrefix)) return { error: `Invalid topic prefix "${topicPrefix}".` }
+    const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+    return {
+      id: brokerIdFor(normalized.url, topicPrefix),
+      url: normalized.url,
+      topicPrefix,
+      name: text(config.name, 120) || new URL(normalized.url).hostname,
+      username: text(config.username, 256) || undefined,
+      password: typeof config.password === 'string' && config.password ? config.password : undefined,
+    }
+  }
+
+  private startBroker(settings: BrokerSettings) {
+    const entry: BrokerEntry = { connection: null!, state: 'disconnected', robots: new Map(), early: new Map() }
+    const robotKey = (robotId: string) => `mqtt:${settings.id}:${robotId}`
+    entry.connection = new BrokerConnection(settings, {
+      connection: (state, message) => {
+        if (this.brokers.get(settings.id) !== entry) return
+        const was = entry.state
+        entry.state = state
+        entry.message = message
+        if (was === 'connected' && state !== 'connected') {
+          log.warn(`Broker ${settings.name}: ${message ?? 'disconnected'}`)
+          for (const robot of entry.robots.values()) robot.brokerLost(`Lost the broker connection (${settings.name}).`)
+        } else if (state === 'connected' && was !== 'connected') {
+          log.info(`Broker ${settings.name} connected`)
+        }
+        this.brokersChanged()
+      },
+      robotInfo: (robotId, info) => {
+        if (this.brokers.get(settings.id) !== entry) return
+        const existing = entry.robots.get(robotId)
+        if (!info) {
+          entry.early.delete(robotId)
+          if (existing) {
+            entry.robots.delete(robotId)
+            void this.unregister(existing)
+            this.brokersChanged()
+          }
+          return
+        }
+        if (existing) {
+          existing.updateInfo(info)
+          return
+        }
+        const host = new URL(settings.url).host
+        const driver = new MqttRobotDriver(
+          robotId,
+          {
+            id: robotKey(robotId),
+            name: robotId,
+            model: 'ROS 2 robot',
+            transport: 'mqtt',
+            address: `${host}/${robotId}`,
+            jointNames: [],
+            jointLimits: [],
+            brokerId: settings.id,
+          },
+          entry.connection,
+        )
+        driver.updateInfo(info)
+        const early = entry.early.get(robotId)
+        entry.early.delete(robotId)
+        if (early?.online !== undefined) driver.updatePresence(early.online)
+        if (early?.state) driver.updateState(early.state)
+        entry.robots.set(robotId, driver)
+        this.register(driver)
+        this.listChanged()
+        this.brokersChanged()
+        log.info(`${driver.descriptor.name} announced on ${settings.name}`)
+      },
+      robotStatus: (robotId, online) => {
+        const robot = entry.robots.get(robotId)
+        if (robot) robot.updatePresence(online)
+        else entry.early.set(robotId, { ...entry.early.get(robotId), online })
+      },
+      robotState: (robotId, state) => {
+        const robot = entry.robots.get(robotId)
+        if (robot) robot.updateState(state)
+        else entry.early.set(robotId, { ...entry.early.get(robotId), state })
+      },
+      telemetry: (robotId, payload) => entry.robots.get(robotId)?.handleTelemetry(payload),
+    })
+    this.brokers.set(settings.id, entry)
+    entry.connection.start()
+    this.brokersChanged()
+  }
+
+  private async stopBroker(brokerId: string) {
+    const entry = this.brokers.get(brokerId)
+    if (!entry) return
+    this.brokers.delete(brokerId)
+    for (const robot of entry.robots.values()) await this.unregister(robot)
+    await entry.connection.stop()
+  }
+
+  private save() {
+    if (!this.storePath) return
+    const brokers = [...this.brokers.values()].map(({ connection: { settings: s } }) => ({
+      name: s.name,
+      url: s.url,
+      username: s.username,
+      password: s.password,
+      topicPrefix: s.topicPrefix,
+    }))
+    try {
+      fs.mkdirSync(path.dirname(this.storePath), { recursive: true })
+      // Holds broker passwords: owner-only.
+      fs.writeFileSync(this.storePath, JSON.stringify({ version: 1, brokers }, null, 2) + '\n', { mode: 0o600 })
+    } catch (err) {
+      log.error(`Could not save ${this.storePath}: ${(err as Error).message}`)
+    }
   }
 }
 

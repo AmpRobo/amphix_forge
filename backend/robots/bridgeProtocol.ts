@@ -1,80 +1,105 @@
 /**
- * Wire format of the `amphix_forge_bridge` ROS 2 node (asr_sdm_tools/amphix_forge_bridge),
- * as pure functions so they can be unit tested. The robot side documents the protocol in
+ * MQTT layout of the `amphix_forge_bridge` ROS 2 node (asr_sdm_tools/amphix_forge_bridge), as
+ * pure functions so they can be unit tested. The robot side documents the same layout in
  * `include/amphix_forge_bridge/protocol.hpp`; keep both in sync.
+ *
+ * Every robot owns `<prefix>/robots/<robot_id>/`:
+ *
+ *   info        retained, QoS 1   descriptor: name, model, joints, limits, rate, host details
+ *   status      retained, QoS 1   {"online": bool, "t"}; the bridge's last will sets online=false
+ *   state       retained, QoS 1   {"mode", "battery", "temperature", "t"}: last known, on change
+ *   telemetry   QoS 0             {"t", "joints", "battery", "temperature", "mode"} at rate_hz,
+ *                                 only while some client sent `watch` in the last few seconds
+ *   watch       QoS 0             {"client"}: a viewer heartbeat, every WATCH_PERIOD_MS
+ *   command     QoS 1             {"id", "reply_to", "command": {"type"}}; never retained
+ *   result/<c>  QoS 1             {"id", "ok", "message"?}: reply for client <c>
  */
-import type { DiscoveredRobot, RobotDescriptor, RobotMode, TelemetryFrame } from '../../shared/ipc'
+import { randomBytes } from 'node:crypto'
+import type { DiscoveredRobot, RobotDescriptor, RobotLastState, RobotMode, TelemetryFrame } from '../../shared/ipc'
 
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
+export const DEFAULT_TOPIC_PREFIX = 'amphix/v1'
 export const DISCOVERY_PORT = 47800
-export const DEFAULT_BRIDGE_PORT = 47801
-export const MAX_LINE_BYTES = 64 * 1024
+export const DEFAULT_MQTT_PORT = 1883
+export const DEFAULT_MQTTS_PORT = 8883
+/** How often a viewer repeats `watch`; the bridge streams for 3x this after the last one. */
+export const WATCH_PERIOD_MS = 2000
 
 const MODES: readonly RobotMode[] = ['idle', 'running', 'homing', 'estop']
 
 export const DISCOVER_MESSAGE = JSON.stringify({ amphix: 'discover', v: PROTOCOL_VERSION }) + '\n'
 
-/** Splits a TCP byte stream into lines; throws when a line exceeds `maxBytes`. */
-export class LineSplitter {
-  private buffer = ''
+const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback)
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
-  constructor(private readonly maxBytes = MAX_LINE_BYTES) {}
-
-  push(chunk: string): string[] {
-    this.buffer += chunk
-    const parts = this.buffer.split('\n')
-    this.buffer = parts.pop() ?? ''
-    if (this.buffer.length > this.maxBytes) {
-      this.buffer = ''
-      throw new Error('Line too long')
-    }
-    return parts.filter((line) => line.trim() !== '')
-  }
-}
-
-/** A received line as a JSON object, or `undefined`. */
-export function parseLine(line: string): Record<string, unknown> | undefined {
+/** A JSON object payload, or `undefined`. */
+export function parseJsonObject(data: string | Buffer): Record<string, unknown> | undefined {
   try {
-    const value: unknown = JSON.parse(line)
+    const value: unknown = JSON.parse(data.toString())
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
   } catch {
     return undefined
   }
 }
 
-export function encodeLine(message: unknown): string {
-  return JSON.stringify(message) + '\n'
+// ------------------------------------------------------------------ topics
+
+/** One topic level: what robot ids and client ids may contain. */
+export function isTopicLevel(value: string): boolean {
+  return /^[A-Za-z0-9._-]{1,64}$/.test(value)
 }
 
-const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback)
-const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+export function isValidPrefix(prefix: string): boolean {
+  return prefix.length > 0 && prefix.length <= 128 && prefix.split('/').every(isTopicLevel)
+}
 
-/** Parse a discovery reply. `address` is where the datagram came from. */
-export function parseAnnounce(data: string, address: string): DiscoveredRobot | undefined {
-  const m = parseLine(data.trim())
-  if (!m || m.amphix !== 'announce') return undefined
-  const port = num(m.port)
-  const id = str(m.id)
-  if (!id || port === undefined || port < 1 || port > 65535) return undefined
+export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'result'
+
+export function robotTopics(prefix: string, robotId: string) {
+  const base = `${prefix}/robots/${robotId}`
   return {
-    id,
-    name: str(m.name, id),
-    model: str(m.model),
-    host: address,
-    hostname: str(m.host),
-    port,
-    rosDistro: str(m.ros_distro),
-    domainId: num(m.domain_id) ?? 0,
-    auth: m.auth === true,
+    info: `${base}/info`,
+    status: `${base}/status`,
+    state: `${base}/state`,
+    telemetry: `${base}/telemetry`,
+    watch: `${base}/watch`,
+    command: `${base}/command`,
+    result: (clientId: string) => `${base}/result/${clientId}`,
   }
 }
 
-/** Fields of the bridge's `robot` object (hello reply / `descriptor` message) merged into `base`. */
-export function mergeDescriptor(base: RobotDescriptor, robot: unknown): RobotDescriptor {
-  if (!robot || typeof robot !== 'object') return base
-  const r = robot as Record<string, unknown>
-  const names = Array.isArray(r.joint_names) ? r.joint_names.filter((n): n is string => typeof n === 'string') : undefined
-  const rawLimits = Array.isArray(r.joint_limits) ? r.joint_limits : []
+/** Wildcard subscriptions a broker connection keeps for every robot. */
+export function fleetSubscriptions(prefix: string, clientId: string): string[] {
+  return [
+    `${prefix}/robots/+/info`,
+    `${prefix}/robots/+/status`,
+    `${prefix}/robots/+/state`,
+    `${prefix}/robots/+/result/${clientId}`,
+  ]
+}
+
+/** Split `<prefix>/robots/<id>/<kind>[/...]`; `undefined` for anything else. */
+export function parseRobotTopic(prefix: string, topic: string): { robotId: string; kind: RobotTopicKind } | undefined {
+  const head = `${prefix}/robots/`
+  if (!topic.startsWith(head)) return undefined
+  const [robotId, kind] = topic.slice(head.length).split('/')
+  if (!robotId || !isTopicLevel(robotId)) return undefined
+  if (kind === 'info' || kind === 'status' || kind === 'state' || kind === 'telemetry' || kind === 'result') {
+    return { robotId, kind }
+  }
+  return undefined
+}
+
+export function newClientId(): string {
+  return `amphix-forge-${randomBytes(6).toString('hex')}`
+}
+
+// ------------------------------------------------------------------ payloads
+
+/** `info` payload merged into `base` (absent fields keep their value). */
+export function mergeDescriptor(base: RobotDescriptor, info: Record<string, unknown>): RobotDescriptor {
+  const names = Array.isArray(info.joint_names) ? info.joint_names.filter((n): n is string => typeof n === 'string') : undefined
+  const rawLimits = Array.isArray(info.joint_limits) ? info.joint_limits : []
   const limits = names?.map((_, i): [number, number] => {
     const pair = rawLimits[i]
     const min = Array.isArray(pair) ? num(pair[0]) : undefined
@@ -83,16 +108,30 @@ export function mergeDescriptor(base: RobotDescriptor, robot: unknown): RobotDes
   })
   return {
     ...base,
-    name: str(r.name) || base.name,
-    model: str(r.model) || base.model,
+    name: str(info.name) || base.name,
+    model: str(info.model) || base.model,
     jointNames: names ?? base.jointNames,
     jointLimits: limits ?? base.jointLimits,
-    telemetryHz: num(r.rate_hz) ?? base.telemetryHz,
-    temperatureLabel: str(r.temperature_label) || base.temperatureLabel,
+    telemetryHz: num(info.rate_hz) ?? base.telemetryHz,
+    temperatureLabel: str(info.temperature_label) || base.temperatureLabel,
   }
 }
 
-/** A `telemetry` message as a frame; `undefined` when malformed. */
+export function parseStatus(payload: Record<string, unknown>): boolean {
+  return payload.online === true
+}
+
+export function parseState(payload: Record<string, unknown>): RobotLastState | undefined {
+  if (!MODES.includes(payload.mode as RobotMode)) return undefined
+  return {
+    mode: payload.mode as RobotMode,
+    battery: num(payload.battery),
+    temperature: num(payload.temperature),
+    timestamp: num(payload.t) ?? Date.now(),
+  }
+}
+
+/** A `telemetry` payload as a frame; `undefined` when malformed. */
 export function telemetryToFrame(robotId: string, m: Record<string, unknown>): TelemetryFrame | undefined {
   if (!Array.isArray(m.joints)) return undefined
   const mode = MODES.includes(m.mode as RobotMode) ? (m.mode as RobotMode) : 'idle'
@@ -103,6 +142,65 @@ export function telemetryToFrame(robotId: string, m: Record<string, unknown>): T
     battery: num(m.battery),
     temperature: num(m.temperature),
     mode,
+  }
+}
+
+export function commandPayload(id: string, replyTo: string, type: string): string {
+  return JSON.stringify({ id, reply_to: replyTo, command: { type } })
+}
+
+// ------------------------------------------------------------------ broker URLs
+
+/**
+ * Normalise a user-entered broker address to `scheme://host:port`.
+ * Accepts `host`, `host:port`, `[v6]:port` and `mqtt` / `mqtts` / `tcp` / `ssl` / `ws` / `wss` URLs.
+ */
+export function normalizeBrokerUrl(input: string): { url: string } | { error: string } {
+  let text = input.trim()
+  if (!text) return { error: 'Enter the broker address, e.g. mqtt://192.168.1.42:1883.' }
+  if (!/^[a-z]+:\/\//i.test(text)) text = `mqtt://${text}`
+  let u: URL
+  try {
+    u = new URL(text)
+  } catch {
+    return { error: `Invalid broker address "${input}".` }
+  }
+  const scheme = u.protocol.replace(/:$/, '').toLowerCase()
+  const mapped = scheme === 'tcp' ? 'mqtt' : scheme === 'ssl' || scheme === 'tls' ? 'mqtts' : scheme
+  if (!['mqtt', 'mqtts', 'ws', 'wss'].includes(mapped)) return { error: `Unsupported scheme "${scheme}://".` }
+  if (!u.hostname) return { error: `Invalid broker address "${input}".` }
+  if (u.username || u.password) return { error: 'Put the user name and password in their own fields, not in the URL.' }
+  const defaults: Record<string, number> = { mqtt: DEFAULT_MQTT_PORT, mqtts: DEFAULT_MQTTS_PORT, ws: 80, wss: 443 }
+  const port = u.port ? Number(u.port) : defaults[mapped]
+  const path = mapped === 'ws' || mapped === 'wss' ? (u.pathname === '/' ? '/mqtt' : u.pathname) : ''
+  return { url: `${mapped}://${u.hostname.toLowerCase()}:${port}${path}` }
+}
+
+// ------------------------------------------------------------------ LAN discovery
+
+/** Parse a discovery reply. `address` is where the datagram came from. */
+export function parseAnnounce(data: string, address: string): DiscoveredRobot | undefined {
+  const m = parseJsonObject(data.trim())
+  if (!m || m.amphix !== 'announce') return undefined
+  const id = str(m.id)
+  if (!id || !isTopicLevel(id)) return undefined
+  const prefix = str(m.topic_prefix, DEFAULT_TOPIC_PREFIX)
+  if (!isValidPrefix(prefix)) return undefined
+  // An empty broker_url means "the broker runs on this robot": reach it at the reply's address.
+  const port = num(m.broker_port) ?? DEFAULT_MQTT_PORT
+  const host = address.includes(':') ? `[${address}]` : address
+  const normalized = normalizeBrokerUrl(str(m.broker_url) || `mqtt://${host}:${port}`)
+  if ('error' in normalized) return undefined
+  return {
+    id,
+    name: str(m.name, id),
+    model: str(m.model),
+    hostname: str(m.host),
+    address,
+    rosDistro: str(m.ros_distro),
+    domainId: num(m.domain_id) ?? 0,
+    brokerUrl: normalized.url,
+    topicPrefix: prefix,
   }
 }
 
@@ -142,22 +240,9 @@ export function broadcastAddresses(interfaces: Record<string, NetInterfaceInfo[]
 export function dedupeDiscovered(found: DiscoveredRobot[]): DiscoveredRobot[] {
   const byId = new Map<string, DiscoveredRobot>()
   for (const robot of found) {
-    const key = `${robot.id}:${robot.port}`
+    const key = `${robot.id}|${robot.topicPrefix}`
     const prev = byId.get(key)
-    if (!prev || (prev.host.startsWith('127.') && !robot.host.startsWith('127.'))) byId.set(key, robot)
+    if (!prev || (prev.address.startsWith('127.') && !robot.address.startsWith('127.'))) byId.set(key, robot)
   }
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.host.localeCompare(b.host))
-}
-
-/** Registry id of a bridge robot: stable for an address, so re-adding it updates the entry. */
-export function bridgeRobotId(host: string, port: number) {
-  return `ros2:${host.toLowerCase()}:${port}`
-}
-
-/** Check a user-entered host / port; returns an error message or `undefined`. */
-export function validateTarget(host: string, port: number): string | undefined {
-  if (!host) return 'Enter the robot\'s IP address or host name.'
-  if (host.length > 253 || !/^[A-Za-z0-9.\-:_]+$/.test(host)) return `Invalid host "${host}".`
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return `Invalid port "${port}".`
-  return undefined
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))
 }
