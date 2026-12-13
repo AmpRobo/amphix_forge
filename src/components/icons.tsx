@@ -36,6 +36,26 @@ export const RobotIcon = () => (
   </Icon>
 )
 
+export const VideoIcon = () => (
+  <Icon>
+    <rect x='2.5' y='6' width='13' height='12' rx='2' />
+    <path d='M15.5 10.5l6-3.5v10l-6-3.5' />
+  </Icon>
+)
+
+export const ReloadIcon = () => (
+  <Icon width={15} height={15}>
+    <path d='M20 11a8 8 0 1 0-2.3 5.7' />
+    <path d='M20 4v7h-7' />
+  </Icon>
+)
+
+export const FullscreenIcon = () => (
+  <Icon width={15} height={15}>
+    <path d='M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5' />
+  </Icon>
+)
+
 export const LogsIcon = () => (
   <Icon>
     <path d='M4 6h16M4 12h10M4 18h13' />

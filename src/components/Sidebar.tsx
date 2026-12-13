@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react'
 import { useI18n, type MessageKey } from '@/i18n'
 import { cx } from './ui'
-import { DashboardIcon, LogoIcon, LogsIcon, ProvisionIcon, RobotIcon, SettingsIcon } from './icons'
+import { DashboardIcon, LogoIcon, LogsIcon, ProvisionIcon, RobotIcon, SettingsIcon, VideoIcon } from './icons'
 
-export type PageId = 'dashboard' | 'robots' | 'logs' | 'provision' | 'settings'
+export type PageId = 'dashboard' | 'robots' | 'video' | 'logs' | 'provision' | 'settings'
 
 const NAV: Array<{ id: PageId; label: MessageKey; icon: ReactNode }> = [
   { id: 'dashboard', label: 'nav.dashboard', icon: <DashboardIcon /> },
   { id: 'robots', label: 'nav.robots', icon: <RobotIcon /> },
+  { id: 'video', label: 'nav.video', icon: <VideoIcon /> },
   { id: 'logs', label: 'nav.logs', icon: <LogsIcon /> },
   { id: 'provision', label: 'nav.provision', icon: <ProvisionIcon /> },
   { id: 'settings', label: 'nav.settings', icon: <SettingsIcon /> },
