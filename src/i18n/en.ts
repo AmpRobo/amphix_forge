@@ -7,6 +7,8 @@ export const en = {
   'nav.logs': 'Logs',
   'nav.provision': 'Provision',
   'nav.settings': 'Settings',
+  'nav.collapse': 'Hide sidebar',
+  'nav.expand': 'Show sidebar',
   'app.subtitle': 'Robotics Toolkit',
   'status.online': '{connected}/{total} robots connected',
 
@@ -22,12 +24,14 @@ export const en = {
 
   // Dashboard
   'dashboard.empty.title': 'No robots registered',
-  'dashboard.empty.body': 'Add one on the Robots page.',
+  'dashboard.empty.body': 'Add one on the Dashboard page.',
   'dashboard.activeRobot': 'Active robot',
   'dashboard.manageRobots': 'Manage robots',
   'dashboard.mode': 'Mode',
   'dashboard.battery': 'Battery',
   'dashboard.motorTemp': 'Motor temp',
+  'dashboard.cpu': 'CPU usage',
+  'dashboard.memory': 'Memory usage',
   'dashboard.telemetry': 'Telemetry',
   'dashboard.jointTrajectories': 'Joint trajectories',
   'dashboard.jointPositions': 'Joint positions',

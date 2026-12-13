@@ -92,8 +92,8 @@ describe('MQTT protocol helpers', () => {
     expect(
       mergeDescriptor(base, { name: 'Snake', joint_names: ['j1', 'j2'], joint_limits: [[-90, 90], 'x'], rate_hz: 20, temperature_label: 'CPU temp' }),
     ).toMatchObject({ name: 'Snake', jointNames: ['j1', 'j2'], jointLimits: [[-90, 90], [-180, 180]], telemetryHz: 20, temperatureLabel: 'CPU temp' })
-    expect(telemetryToFrame('r', { t: 5, joints: [1.5, null], battery: null, temperature: 40, mode: 'running' })).toEqual({
-      robotId: 'r', timestamp: 5, joints: [1.5, null], battery: undefined, temperature: 40, mode: 'running',
+    expect(telemetryToFrame('r', { t: 5, joints: [1.5, null], battery: null, temperature: 40, cpu: 37.5, memory: 61, mode: 'running' })).toEqual({
+      robotId: 'r', timestamp: 5, joints: [1.5, null], battery: undefined, temperature: 40, cpu: 37.5, memory: 61, mode: 'running',
     })
     expect(parseState({ mode: 'estop', battery: 50, t: 9 })).toEqual({ mode: 'estop', battery: 50, temperature: undefined, timestamp: 9 })
     expect(parseState({ mode: 'flying' })).toBeUndefined()

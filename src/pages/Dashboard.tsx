@@ -3,6 +3,7 @@ import type { RobotCommand } from '@shared/ipc'
 import { JointChart } from '@/components/JointChart'
 import { JointTable } from '@/components/JointTable'
 import { Select } from '@/components/Select'
+import { VideoPanel } from '@/components/VideoPanel'
 import { Button, Card, ConnectionBadge, EmptyState, Stat } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { useRobots } from '@/state/robots'
@@ -26,11 +27,13 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
 
   const temp = latest?.temperature
   const battery = latest?.battery
+  const cpu = latest?.cpu
+  const memory = latest?.memory
 
   return (
     <div className='flex flex-col gap-4'>
       <header className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-3'>
+        <div className='flex flex-col items-start gap-2'>
           <Select
             value={descriptor.id}
             options={robots.map((r) => ({ value: r.descriptor.id, label: r.descriptor.name }))}
@@ -39,9 +42,11 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
             listClassName='text-sm'
             aria-label={t('dashboard.activeRobot')}
           />
-          <ConnectionBadge state={state} />
-          <span className='font-mono text-xs text-ink-400'>{descriptor.address}</span>
-          {state === 'error' && message && <span className='text-xs text-danger'>{message}</span>}
+          <div className='flex flex-wrap items-center gap-3'>
+            <ConnectionBadge state={state} />
+            <span className='font-mono text-xs text-ink-400'>{descriptor.address}</span>
+            {state === 'error' && message && <span className='text-xs text-danger'>{message}</span>}
+          </div>
         </div>
         {online ? (
           <Button onClick={() => disconnect(descriptor.id)}>{t('common.disconnect')}</Button>
@@ -57,7 +62,7 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
         )}
       </header>
 
-      <div className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
+      <div className='grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6'>
         <Stat
           label={t('dashboard.mode')}
           value={latest ? t(`mode.${latest.mode}`) : '—'}
@@ -76,11 +81,25 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
           tone={temp !== undefined && temp > 55 ? 'warn' : undefined}
         />
         <Stat
+          label={t('dashboard.cpu')}
+          value={cpu === undefined ? '—' : cpu.toFixed(0)}
+          unit={cpu === undefined ? undefined : '%'}
+          tone={cpu !== undefined && cpu > 90 ? 'warn' : undefined}
+        />
+        <Stat
+          label={t('dashboard.memory')}
+          value={memory === undefined ? '—' : memory.toFixed(0)}
+          unit={memory === undefined ? undefined : '%'}
+          tone={memory !== undefined && memory > 90 ? 'warn' : undefined}
+        />
+        <Stat
           label={t('dashboard.telemetry')}
           value={online ? String(descriptor.telemetryHz ?? 20) : '—'}
           unit={online ? 'Hz' : undefined}
         />
       </div>
+
+      <VideoPanel key={descriptor.id} robotId={descriptor.id} robotName={descriptor.name} />
 
       <div className='grid gap-4 xl:grid-cols-[1.4fr_1fr]'>
         <Card title={t('dashboard.jointTrajectories')}>

@@ -71,7 +71,7 @@ async function createWindow() {
 
   if (VITE_DEV_SERVER_URL) {
     win.loadURL(VITE_DEV_SERVER_URL)
-    if (!process.env.AMPHIX_NO_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' })
+    if (process.env.AMPHIX_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' })
   } else {
     win.loadFile(indexHtml)
   }

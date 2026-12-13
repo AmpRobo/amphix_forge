@@ -8,7 +8,7 @@
  *   info        retained, QoS 1   descriptor: name, model, joints, limits, rate, host details
  *   status      retained, QoS 1   {"online": bool, "t"}; the bridge's last will sets online=false
  *   state       retained, QoS 1   {"mode", "battery", "temperature", "t"}: last known, on change
- *   telemetry   QoS 0             {"t", "joints", "battery", "temperature", "mode"} at rate_hz,
+ *   telemetry   QoS 0             {"t", "joints", "battery", "temperature", "cpu", "memory", "mode"} at rate_hz,
  *                                 only while some client sent `watch` in the last few seconds
  *   watch       QoS 0             {"client"}: a viewer heartbeat, every WATCH_PERIOD_MS
  *   command     QoS 1             {"id", "reply_to", "command": {"type"}}; never retained
@@ -141,6 +141,8 @@ export function telemetryToFrame(robotId: string, m: Record<string, unknown>): T
     joints: m.joints.map((v) => num(v) ?? null),
     battery: num(m.battery),
     temperature: num(m.temperature),
+    cpu: num(m.cpu),
+    memory: num(m.memory),
     mode,
   }
 }

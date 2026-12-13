@@ -8,7 +8,6 @@ import { Logs } from '@/pages/Logs'
 import { Provision } from '@/pages/Provision'
 import { Robots } from '@/pages/Robots'
 import { Settings } from '@/pages/Settings'
-import { Video } from '@/pages/Video'
 
 export default function App() {
   const [page, setPage] = useState<PageId>('dashboard')
@@ -23,9 +22,9 @@ export default function App() {
       <div className='flex min-h-0 flex-1'>
         <Sidebar page={page} onNavigate={setPage} />
         <main className='min-w-0 flex-1 overflow-auto p-6'>
-          {page === 'dashboard' && <Dashboard onOpenRobots={() => setPage('robots')} />}
-          {page === 'robots' && <Robots onOpenDashboard={() => setPage('dashboard')} />}
-          {page === 'video' && <Video />}
+          {/* The Dashboard tab lists brokers and robots; the Robots tab shows the selected robot. */}
+          {page === 'dashboard' && <Robots onOpenDashboard={() => setPage('robots')} />}
+          {page === 'robots' && <Dashboard onOpenRobots={() => setPage('dashboard')} />}
           {page === 'logs' && <Logs />}
           {/* Kept mounted so a running script's output survives page switches. */}
           <div className={page === 'provision' ? 'h-full' : 'hidden'}>

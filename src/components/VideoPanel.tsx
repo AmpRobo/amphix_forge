@@ -1,57 +1,41 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { CameraDialog } from '@/components/CameraDialog'
 import { FullscreenIcon, ReloadIcon } from '@/components/icons'
-import { Select } from '@/components/Select'
 import { StreamView, type StreamState } from '@/components/StreamView'
-import { Button, cx, EmptyState } from '@/components/ui'
+import { Button, Card, cx } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { useCameras, type Camera } from '@/state/cameras'
-import { useRobots } from '@/state/robots'
 
 /**
- * Camera streams of one robot, like transAct's Video page: pick a robot at the top,
- * its cameras play below in a grid. Cameras are configured per robot on this computer.
+ * Camera streams of one robot, shown on its page above the joint charts. Cameras are configured
+ * per robot on this computer.
  */
-export function Video() {
-  const { robots, selected, select } = useRobots()
+export function VideoPanel({ robotId, robotName }: { robotId: string; robotName: string }) {
   const { t } = useI18n()
-  const robotId = selected?.descriptor.id
   const { cameras, upsert, remove } = useCameras(robotId)
   const [editing, setEditing] = useState<Camera | 'new'>()
 
-  if (!selected) {
-    return <EmptyState title={t('dashboard.empty.title')}>{t('dashboard.empty.body')}</EmptyState>
-  }
-  const { descriptor } = selected
-
   return (
-    <div className='flex flex-col gap-4'>
-      <header className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-3'>
-          <Select
-            value={descriptor.id}
-            options={robots.map((r) => ({ value: r.descriptor.id, label: r.descriptor.name }))}
-            onChange={select}
-            className='rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 text-base font-semibold'
-            listClassName='text-sm'
-            aria-label={t('dashboard.activeRobot')}
-          />
-          {descriptor.online !== undefined && (
-            <span className='inline-flex items-center gap-1.5 text-xs text-ink-400'>
-              <span className={cx('h-1.5 w-1.5 rounded-full', descriptor.online ? 'bg-ok' : 'bg-ink-600')} />
-              {descriptor.online ? t('robots.online') : t('robots.offline')}
-            </span>
-          )}
-          <span className='text-xs text-ink-400'>{t('video.count', { count: cameras.length })}</span>
-        </div>
-        <Button variant='primary' onClick={() => setEditing('new')}>
-          {t('video.add')}
-        </Button>
-      </header>
-
+    <Card
+      title={
+        <span>
+          {t('nav.video')}
+          <span className='ml-2 font-normal normal-case tracking-normal text-ink-600'>
+            {t('video.count', { count: cameras.length })}
+          </span>
+        </span>
+      }
+      actions={
+        cameras.length > 0 && (
+          <Button variant='ghost' className='px-2 py-1 text-xs' onClick={() => setEditing('new')}>
+            {t('video.add')}
+          </Button>
+        )
+      }
+    >
       {cameras.length === 0 ? (
-        <div className='flex min-h-80 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-ink-700 p-6 text-center'>
-          <div className='text-base font-semibold text-ink-200'>{t('video.empty.title')}</div>
+        <div className='flex flex-col items-center justify-center gap-3 py-6 text-center'>
+          <div className='text-sm font-semibold text-ink-200'>{t('video.empty.title')}</div>
           <p className='max-w-md text-sm text-ink-400'>{t('video.empty.body')}</p>
           <div className='flex gap-2'>
             <Button
@@ -71,7 +55,7 @@ export function Video() {
             <CameraTile
               key={c.id}
               camera={c}
-              robotName={descriptor.name}
+              robotName={robotName}
               onEdit={() => setEditing(c)}
               onRemove={() => {
                 if (window.confirm(t('video.removeConfirm', { name: c.name }))) remove(c.id)
@@ -84,11 +68,11 @@ export function Video() {
       <CameraDialog
         open={editing !== undefined}
         camera={editing === 'new' ? undefined : editing}
-        robotName={descriptor.name}
+        robotName={robotName}
         onSave={upsert}
         onClose={() => setEditing(undefined)}
       />
-    </div>
+    </Card>
   )
 }
 

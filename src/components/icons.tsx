@@ -36,13 +36,6 @@ export const RobotIcon = () => (
   </Icon>
 )
 
-export const VideoIcon = () => (
-  <Icon>
-    <rect x='2.5' y='6' width='13' height='12' rx='2' />
-    <path d='M15.5 10.5l6-3.5v10l-6-3.5' />
-  </Icon>
-)
-
 export const ReloadIcon = () => (
   <Icon width={15} height={15}>
     <path d='M20 11a8 8 0 1 0-2.3 5.7' />
@@ -100,4 +93,13 @@ export const LogoIcon = (props: SVGProps<SVGSVGElement>) => (
     <path d='M223.41,246.63c-11.66,3.45-17.9,6.68-36.85,6.54-13.61-.1-39.98-8.49-59.25-19.81-16.65-9.78-29.03-17.76-50.93-17.76-32.84,0-63.36,24.42-75.85,40.2-1.65,2.09.84,4.89,3.11,3.49,12.09-7.47,29.49-18.31,51.97-18.31,19,0,30.68,7.7,45.86,16.3,12.3,6.97,42.85,17.88,69.15,17.88,21.45,0,36.31-4.12,55.23-24.67,1.62-1.76-.15-4.54-2.44-3.86Z' />
     <path d='M343.15,270.83c-11.86-4.84-21.62-13.74-27.59-24.96l-13.4-36.64c-10.01,8.37-16.02,12.57-28.95,20.27-5.31,3.16-15.2,7.92-21.01,10.16l12.91,35.09h61.02l-.08-.22c.27.13.56.22.87.22h15.49c2.25,0,2.83-3.08.75-3.92Z' />
   </svg>
+)
+
+/** Sidebar toggle: a panel with its left column, chevron pointing where the column goes. */
+export const SidebarToggleIcon = ({ collapsed }: { collapsed: boolean }) => (
+  <Icon>
+    <rect x='3' y='4' width='18' height='16' rx='2' />
+    <path d='M9 4v16' />
+    <path d={collapsed ? 'M13 10l2 2-2 2' : 'M16 10l-2 2 2 2'} />
+  </Icon>
 )

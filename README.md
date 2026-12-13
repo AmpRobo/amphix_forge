@@ -53,7 +53,7 @@ npm run dev        # Vite dev server + Electron with HMR
 | `npm run build:web` | Build the web version into `dist-web/` (UI) and `dist-server/` (server) |
 | `npm run start:web` | Run the built web version |
 
-Set `AMPHIX_NO_DEVTOOLS=1` to keep DevTools closed during `npm run dev`.
+DevTools stay closed by default; set `AMPHIX_DEVTOOLS=1` to open them during `npm run dev`.
 > **npm version note:** `npm ci` / `npm install` from the committed lockfile
 > works on npm 10 (bundled with Node 22). Adding or upgrading dependencies,
 > which re-resolves the tree, crashes npm 10's resolver on vitest's optional

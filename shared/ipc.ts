@@ -142,6 +142,10 @@ export interface TelemetryFrame {
   battery?: number
   /** degrees Celsius; absent when the robot does not report it */
   temperature?: number
+  /** host CPU usage 0..100; absent when the robot does not report it */
+  cpu?: number
+  /** host memory in use 0..100; absent when the robot does not report it */
+  memory?: number
   mode: RobotMode
 }
 

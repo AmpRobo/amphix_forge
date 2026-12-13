@@ -57,7 +57,7 @@ export function Robots({ onOpenDashboard }: { onOpenDashboard: () => void }) {
     <div className='flex flex-col gap-4'>
       <header className='flex items-center justify-between'>
         <div>
-          <h1 className='text-lg font-semibold'>{t('robots.title')}</h1>
+          <h1 className='text-lg font-semibold'>{t('nav.dashboard')}</h1>
           <p className='text-sm text-ink-400'>{t('robots.subtitle')}</p>
         </div>
         <Button onClick={() => setAdding(true)}>{t('brokers.add')}</Button>
