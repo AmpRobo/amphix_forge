@@ -64,6 +64,7 @@ export const en = {
   'brokers.col.url': 'Address',
   'brokers.col.robots': 'Robots',
   'brokers.remove': 'Remove',
+  'brokers.onlineCount': '{count} robot(s) online',
   'brokers.removeConfirm': 'Remove {name}? Its {count} robot(s) leave the list until you add it again.',
   'addBroker.title': 'Add MQTT broker',
   'addBroker.subtitle': 'Robots running amphix_forge_bridge publish to an MQTT broker: on the robot itself, on a server or in the cloud.',

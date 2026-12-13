@@ -60,6 +60,7 @@ export const ja: Messages = {
   'brokers.empty': 'ブローカーがありません。ロボットの amphix_forge_bridge が接続するブローカーを追加すると、そのロボットが下に自動で表示されます。',
   'brokers.col.url': 'アドレス',
   'brokers.col.robots': 'ロボット',
+  'brokers.onlineCount': 'オンライン {count} 台',
   'brokers.remove': '削除',
   'brokers.removeConfirm': '{name} を削除しますか？その {count} 台のロボットは再追加するまで一覧から消えます。',
   'addBroker.title': 'MQTT ブローカーを追加',

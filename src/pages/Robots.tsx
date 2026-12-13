@@ -91,6 +91,13 @@ export function Robots({ onOpenDashboard }: { onOpenDashboard: () => void }) {
                   <td className='py-3 font-mono text-xs'>{b.robotCount}</td>
                   <td className='py-3'>
                     <ConnectionBadge state={b.state} />
+                    {b.state === 'connected' && (
+                      <div className='mt-1 text-xs text-ink-400'>
+                        {t('brokers.onlineCount', {
+                          count: robots.filter((r) => r.descriptor.brokerId === b.id && r.descriptor.online).length,
+                        })}
+                      </div>
+                    )}
                     {b.state !== 'connected' && b.message && (
                       <div className='mt-1 max-w-72 text-xs text-danger' title={b.message}>
                         {b.message}

@@ -60,6 +60,7 @@ export const zh: Messages = {
   'brokers.empty': '还没有 broker。添加机器人上 amphix_forge_bridge 所连接的 broker，其上的机器人会自动出现在下方。',
   'brokers.col.url': '地址',
   'brokers.col.robots': '机器人',
+  'brokers.onlineCount': '{count} 台机器人在线',
   'brokers.remove': '移除',
   'brokers.removeConfirm': '移除 {name}？其上的 {count} 台机器人会从列表中消失，重新添加后恢复。',
   'addBroker.title': '添加 MQTT Broker',

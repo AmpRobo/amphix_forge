@@ -348,14 +348,3 @@ robotManager.register(
     jointLimits: ARM_LIMITS,
   }),
 )
-robotManager.register(
-  new SimulatedArmDriver({
-    id: 'sim-arm-02',
-    name: 'AmphiX Arm B (Sim)',
-    model: 'AX-6 simulated',
-    transport: 'simulated',
-    address: 'sim://localhost/arm-02',
-    jointNames: ARM_JOINTS,
-    jointLimits: ARM_LIMITS,
-  }),
-)
