@@ -1,22 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type {
-  CommandResult,
-  ConnectionState,
-  RobotCommand,
-  RobotDescriptor,
-  TelemetryFrame,
-} from '@shared/ipc'
+import type { CommandResult, RobotCommand, RobotStatus, TelemetryFrame } from '@shared/ipc'
+import { seedEntries, withStatus, type RobotEntries, type RobotEntry } from './robotEntries'
+
+export type { RobotEntry } from './robotEntries'
 
 /** How many telemetry frames to keep per robot for charts (~10 s at 20 Hz). */
 export const HISTORY_LENGTH = 200
-
-export interface RobotEntry {
-  descriptor: RobotDescriptor
-  state: ConnectionState
-  message?: string
-  latest?: TelemetryFrame
-  history: TelemetryFrame[]
-}
 
 interface RobotsContextValue {
   robots: RobotEntry[]
@@ -30,7 +19,7 @@ interface RobotsContextValue {
 const RobotsContext = createContext<RobotsContextValue | null>(null)
 
 export function RobotsProvider({ children }: { children: ReactNode }) {
-  const [robots, setRobots] = useState<Record<string, RobotEntry>>({})
+  const [robots, setRobots] = useState<RobotEntries>({})
   const [order, setOrder] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<string>()
 
@@ -38,11 +27,14 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
   const pending = useRef<TelemetryFrame[]>([])
   const raf = useRef<number | null>(null)
 
+  const applyStatus = useCallback((status: RobotStatus) => setRobots((prev) => withStatus(prev, status)), [])
+
   useEffect(() => {
     let cancelled = false
-    window.amphix.robot.list().then((list) => {
+    // Status events only report changes: seed the state of robots connected before this UI (re)loaded.
+    Promise.all([window.amphix.robot.list(), window.amphix.robot.statuses()]).then(([list, statuses]) => {
       if (cancelled) return
-      setRobots(Object.fromEntries(list.map((d) => [d.id, { descriptor: d, state: 'disconnected', history: [] }])))
+      setRobots(seedEntries(list, statuses))
       setOrder(list.map((d) => d.id))
       setSelectedId((id) => id ?? list[0]?.id)
     })
@@ -57,24 +49,7 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
       setSelectedId((id) => (id && list.some((d) => d.id === id) ? id : list[0]?.id))
     })
 
-    const offStatus = window.amphix.robot.onStatus((status) => {
-      setRobots((prev) => {
-        const entry = prev[status.robotId]
-        if (!entry) return prev
-        // A lost link ('error') must not leave stale readings on screen.
-        const disconnected = status.state === 'disconnected' || status.state === 'error'
-        return {
-          ...prev,
-          [status.robotId]: {
-            ...entry,
-            state: status.state,
-            message: status.message,
-            latest: disconnected ? undefined : entry.latest,
-            history: disconnected ? [] : entry.history,
-          },
-        }
-      })
-    })
+    const offStatus = window.amphix.robot.onStatus(applyStatus)
 
     const flush = () => {
       raf.current = null
@@ -105,14 +80,15 @@ export function RobotsProvider({ children }: { children: ReactNode }) {
       offTelemetry()
       if (raf.current !== null) cancelAnimationFrame(raf.current)
     }
-  }, [])
+  }, [applyStatus])
 
+  // No status event comes when the robot is already in the requested state: apply the reply too.
   const connect = useCallback(async (robotId: string) => {
-    await window.amphix.robot.connect(robotId)
-  }, [])
+    applyStatus(await window.amphix.robot.connect(robotId))
+  }, [applyStatus])
   const disconnect = useCallback(async (robotId: string) => {
-    await window.amphix.robot.disconnect(robotId)
-  }, [])
+    applyStatus(await window.amphix.robot.disconnect(robotId))
+  }, [applyStatus])
   const command = useCallback(
     (robotId: string, cmd: RobotCommand) => window.amphix.robot.command(robotId, cmd),
     [],
