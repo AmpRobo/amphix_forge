@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import type { DetectedObject, PointCloudFrame } from '@shared/ipc'
 import { ArmModel } from '@/components/ArmModel'
 import { ObjectBoxes, ObjectList, useObjects } from '@/components/DetectedObjects'
+import { LayerPanel, ShowSettingsButton, useViewSettings, type Layers } from '@/components/LayerPanel'
 import { Button } from '@/components/ui'
 import { useI18n } from '@/i18n'
 
@@ -14,6 +15,7 @@ import { useI18n } from '@/i18n'
  * Live 3D view of a connected robot's surroundings: the point cloud it streams
  * (`robot.onPointCloud`), drawn around the robot at the origin with range rings every metre,
  * the objects it recognises (`robot.onObjects`) as labelled boxes, and a table of those objects.
+ * A settings column on the left shows and hides those layers.
  *
  * Frames go straight from the push channel into a GPU buffer, never through React state; the
  * canvas renders only when a frame arrives or the camera moves (`frameloop="demand"`).
@@ -125,10 +127,25 @@ class CloudBuffer {
   }
 }
 
-/** Feeds the robot's frames into the buffer; lives inside the canvas to reach `invalidate`. */
-function Cloud({ robotId, stats, onRange }: { robotId: string; stats: RefObject<CloudStats>; onRange(range: number): void }) {
+/**
+ * Feeds the robot's frames into the buffer; lives inside the canvas to reach `invalidate`.
+ * Hidden, it still takes frames (the stats stay live and showing it again is instant) but no longer redraws for them.
+ */
+function Cloud({
+  robotId,
+  stats,
+  onRange,
+  visible,
+}: {
+  robotId: string
+  stats: RefObject<CloudStats>
+  onRange(range: number): void
+  visible: boolean
+}) {
   const invalidate = useThree((s) => s.invalidate)
   const buffer = useMemo(() => new CloudBuffer(), [])
+  const shown = useRef(visible)
+  shown.current = visible
 
   useEffect(() => {
     const off = window.amphix.robot.onPointCloud((frame) => {
@@ -143,7 +160,7 @@ function Cloud({ robotId, stats, onRange }: { robotId: string; stats: RefObject<
         s.range = frame.range
         onRange(frame.range)
       }
-      invalidate()
+      if (shown.current) invalidate()
     })
     return () => {
       off()
@@ -155,7 +172,7 @@ function Cloud({ robotId, stats, onRange }: { robotId: string; stats: RefObject<
 
   return (
     <group rotation={ROBOT_TO_SCENE}>
-      <primitive object={buffer.points} />
+      <primitive object={buffer.points} visible={visible} />
       {/* Robot frame axes, RViz colours: x red (forward), y green (left), z blue (up). */}
       <axesHelper args={[0.6]} />
     </group>
@@ -234,22 +251,42 @@ export default function PointCloudView({ robotId, arm = false }: { robotId: stri
   const { t } = useI18n()
   const { objects, received } = useObjects(robotId)
   const [selected, setSelected] = useState<string>()
+  const view = useViewSettings()
   return (
     <div className='flex flex-col gap-3'>
       {/* `isolate`: the labels' and overlays' z-indexes stay inside this box (menus above it win). */}
-      <div className='relative isolate h-[28rem] overflow-hidden rounded-lg border border-ink-800 bg-ink-950'>
-        <WebGLBoundary
-          fallback={(message) => (
-            <div className='grid h-full place-items-center px-6 text-center text-sm text-ink-400'>
-              <div className='flex max-w-md flex-col gap-1'>
-                <span className='font-semibold text-ink-200'>{t('cloud.unavailable')}</span>
-                <span className='text-xs text-ink-600'>{message}</span>
+      <div className='relative isolate flex h-[28rem] overflow-hidden rounded-lg border border-ink-800 bg-ink-950'>
+        {view.panelOpen && (
+          <LayerPanel
+            layers={view.layers}
+            onLayer={view.setLayer}
+            menuOpen={view.layerMenuOpen}
+            onMenuOpen={view.setLayerMenuOpen}
+            onHide={() => view.setPanelOpen(false)}
+          />
+        )}
+        <div className='relative min-w-0 flex-1'>
+          <WebGLBoundary
+            fallback={(message) => (
+              <div className='grid h-full place-items-center px-6 text-center text-sm text-ink-400'>
+                <div className='flex max-w-md flex-col gap-1'>
+                  <span className='font-semibold text-ink-200'>{t('cloud.unavailable')}</span>
+                  <span className='text-xs text-ink-600'>{message}</span>
+                </div>
               </div>
-            </div>
-          )}
-        >
-          <Viewer robotId={robotId} arm={arm} objects={objects} selected={selected} onSelect={setSelected} />
-        </WebGLBoundary>
+            )}
+          >
+            <Viewer
+              robotId={robotId}
+              arm={arm}
+              layers={view.layers}
+              objects={objects}
+              selected={selected}
+              onSelect={setSelected}
+              onShowSettings={view.panelOpen ? undefined : () => view.setPanelOpen(true)}
+            />
+          </WebGLBoundary>
+        </div>
       </div>
       <section>
         <h3 className='mb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-400'>
@@ -269,15 +306,20 @@ export default function PointCloudView({ robotId, arm = false }: { robotId: stri
 function Viewer({
   robotId,
   arm,
+  layers,
   objects,
   selected,
   onSelect,
+  onShowSettings,
 }: {
   robotId: string
   arm: boolean
+  layers: Layers
   objects: DetectedObject[]
   selected?: string
   onSelect(key: string | undefined): void
+  /** Set while the settings column is hidden: draws the button that opens it again. */
+  onShowSettings?: () => void
 }) {
   const { t } = useI18n()
   const stats = useRef<CloudStats>({ count: 0, arrivals: [], range: DEFAULT_RANGE_M })
@@ -306,24 +348,30 @@ function Viewer({
         ) : (
           <RobotMarker />
         )}
-        <Cloud robotId={robotId} stats={stats} onRange={setRange} />
-        <group rotation={ROBOT_TO_SCENE}>
-          <ObjectBoxes objects={objects} selected={selected} onSelect={onSelect} />
-        </group>
+        <Cloud robotId={robotId} stats={stats} onRange={setRange} visible={layers.pointCloud} />
+        {/* Unmounted rather than hidden: the boxes' labels are HTML, which `visible` would not hide. */}
+        {layers.objects && (
+          <group rotation={ROBOT_TO_SCENE}>
+            <ObjectBoxes objects={objects} selected={selected} onSelect={onSelect} />
+          </group>
+        )}
         <OrbitControls ref={controls} makeDefault enableDamping={false} maxDistance={40} />
       </Canvas>
 
       <div className='pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start justify-between gap-3'>
-        <div className='rounded-md bg-ink-950/80 px-2 py-1 font-mono text-[11px] text-ink-200'>
-          {snapshot.stale ? (
-            <span className='text-ink-400'>—</span>
-          ) : (
-            <>
-              {t('cloud.points', { count: snapshot.count.toLocaleString() })} · {snapshot.hz.toFixed(1)} Hz ·{' '}
-              {t('cloud.range', { range: Number(snapshot.range.toFixed(1)) })}
-              {objects.length > 0 && <> · {t('objects.count', { count: objects.length })}</>}
-            </>
-          )}
+        <div className='flex min-w-0 items-start gap-2'>
+          {onShowSettings && <ShowSettingsButton onClick={onShowSettings} />}
+          <div className='rounded-md bg-ink-950/80 px-2 py-1 font-mono text-[11px] text-ink-200'>
+            {snapshot.stale ? (
+              <span className='text-ink-400'>—</span>
+            ) : (
+              <>
+                {t('cloud.points', { count: snapshot.count.toLocaleString() })} · {snapshot.hz.toFixed(1)} Hz ·{' '}
+                {t('cloud.range', { range: Number(snapshot.range.toFixed(1)) })}
+                {objects.length > 0 && <> · {t('objects.count', { count: objects.length })}</>}
+              </>
+            )}
+          </div>
         </div>
         <Button variant='ghost' className='pointer-events-auto bg-ink-950/80 px-2 py-1 text-xs' onClick={() => controls.current?.reset()}>
           {t('cloud.resetView')}

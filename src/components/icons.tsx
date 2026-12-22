@@ -103,3 +103,18 @@ export const SidebarToggleIcon = ({ collapsed }: { collapsed: boolean }) => (
     <path d={collapsed ? 'M13 10l2 2-2 2' : 'M16 10l-2 2 2 2'} />
   </Icon>
 )
+
+/** Stacked sheets: map / scene layers. */
+export const LayersIcon = (props: SVGProps<SVGSVGElement>) => (
+  <Icon width={15} height={15} {...props}>
+    <path d='M12 3 3 8l9 5 9-5z' />
+    <path d='M3 13l9 5 9-5' />
+  </Icon>
+)
+
+/** Points down; turn it with a class to point elsewhere. */
+export const ChevronIcon = (props: SVGProps<SVGSVGElement>) => (
+  <Icon width={14} height={14} {...props}>
+    <path d='M6 9l6 6 6-6' />
+  </Icon>
+)

@@ -97,3 +97,47 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
     </div>
   )
 }
+
+/** An on/off switch row: the label on the left, the track on the right; the whole row toggles. */
+export function Switch({
+  checked,
+  onChange,
+  disabled,
+  className,
+  children,
+}: {
+  checked: boolean
+  onChange(checked: boolean): void
+  disabled?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <button
+      type='button'
+      role='switch'
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cx(
+        'flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-xs text-ink-200 transition hover:bg-ink-800',
+        'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent',
+        'disabled:cursor-not-allowed disabled:opacity-40',
+        className,
+      )}
+    >
+      <span className='min-w-0 truncate'>{children}</span>
+      <span
+        aria-hidden
+        className={cx('relative h-4 w-7 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-ink-700')}
+      >
+        <span
+          className={cx(
+            'absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-ink-50 shadow transition-transform',
+            checked && 'translate-x-3',
+          )}
+        />
+      </span>
+    </button>
+  )
+}
