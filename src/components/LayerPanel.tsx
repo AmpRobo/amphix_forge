@@ -8,10 +8,13 @@ import { cx, Switch } from './ui'
  * (perception, routing, planning), that show or hide each layer of the scene.
  */
 
-export type LayerId = 'pointCloud' | 'objects'
+export type LayerId = 'pointCloud' | 'objects' | 'trajectory'
 export type Layers = Record<LayerId, boolean>
 
-/** Routing and planning have no layers until robots publish routes and trajectories. */
+/**
+ * Routing has no layers until robots publish routes. The planned trajectory has its switch but
+ * nothing to draw yet: robots do not send one.
+ */
 const LAYER_GROUPS: Array<{ id: string; label: MessageKey; layers: Array<{ id: LayerId; label: MessageKey }> }> = [
   {
     id: 'perception',
@@ -22,7 +25,7 @@ const LAYER_GROUPS: Array<{ id: string; label: MessageKey; layers: Array<{ id: L
     ],
   },
   { id: 'routing', label: 'layers.routing', layers: [] },
-  { id: 'planning', label: 'layers.planning', layers: [] },
+  { id: 'planning', label: 'layers.planning', layers: [{ id: 'trajectory', label: 'layers.trajectory' }] },
 ]
 
 interface ViewSettings {
@@ -32,7 +35,7 @@ interface ViewSettings {
 }
 
 const STORAGE_KEY = 'amphix.view3d'
-const DEFAULTS: ViewSettings = { panelOpen: true, layerMenuOpen: false, layers: { pointCloud: true, objects: true } }
+const DEFAULTS: ViewSettings = { panelOpen: true, layerMenuOpen: false, layers: { pointCloud: true, objects: true, trajectory: true } }
 
 function bool(value: unknown, fallback: boolean) {
   return typeof value === 'boolean' ? value : fallback
@@ -45,10 +48,9 @@ function load(): ViewSettings {
     return {
       panelOpen: bool(saved?.panelOpen, DEFAULTS.panelOpen),
       layerMenuOpen: bool(saved?.layerMenuOpen, DEFAULTS.layerMenuOpen),
-      layers: {
-        pointCloud: bool(layers.pointCloud, DEFAULTS.layers.pointCloud),
-        objects: bool(layers.objects, DEFAULTS.layers.objects),
-      },
+      layers: Object.fromEntries(
+        Object.entries(DEFAULTS.layers).map(([id, on]) => [id, bool(layers[id as LayerId], on)]),
+      ) as Layers,
     }
   } catch {
     return DEFAULTS

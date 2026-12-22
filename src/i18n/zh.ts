@@ -84,6 +84,7 @@ export const zh: Messages = {
   'layers.planning': '规划',
   'layers.pointCloud': '点云',
   'layers.objects': '物体',
+  'layers.trajectory': '规划轨迹',
   'layers.none': '暂无图层',
   'mode.idle': '空闲',
   'mode.running': '运行中',

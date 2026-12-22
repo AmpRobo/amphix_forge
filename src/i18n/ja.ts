@@ -84,6 +84,7 @@ export const ja: Messages = {
   'layers.planning': 'プランニング',
   'layers.pointCloud': '点群',
   'layers.objects': '物体',
+  'layers.trajectory': '計画軌道',
   'layers.none': 'レイヤーはまだありません',
   'mode.idle': '待機',
   'mode.running': '実行中',

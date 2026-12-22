@@ -86,6 +86,7 @@ export const en = {
   'layers.planning': 'Planning',
   'layers.pointCloud': 'Point Cloud',
   'layers.objects': 'Objects',
+  'layers.trajectory': 'Planning Trajectory',
   'layers.none': 'No layers yet',
   'mode.idle': 'IDLE',
   'mode.running': 'RUNNING',
