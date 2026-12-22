@@ -15,6 +15,7 @@ export const IpcChannel = {
   // request / response (renderer -> main, ipcRenderer.invoke)
   AppGetInfo: 'app:get-info',
   RobotList: 'robot:list',
+  RobotStatuses: 'robot:statuses',
   RobotConnect: 'robot:connect',
   RobotDisconnect: 'robot:disconnect',
   RobotCommand: 'robot:command',
@@ -426,6 +427,12 @@ export interface AmphixApi {
   }
   robot: {
     list(): Promise<RobotDescriptor[]>
+    /**
+     * Current connection state of every robot in `list()`. `onStatus` only reports
+     * changes, so a UI that starts (or reloads) after a connect seeds itself from this.
+     */
+    statuses(): Promise<RobotStatus[]>
+    /** Resolves with the robot's state afterwards; an already connected robot resolves `connected` without an `onStatus` event. */
     connect(robotId: string): Promise<RobotStatus>
     disconnect(robotId: string): Promise<RobotStatus>
     command(robotId: string, command: RobotCommand): Promise<CommandResult>

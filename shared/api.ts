@@ -17,6 +17,7 @@ export function createAmphixApi({ invoke, subscribe }: Transport): AmphixApi {
     },
     robot: {
       list: () => invoke(IpcChannel.RobotList),
+      statuses: () => invoke(IpcChannel.RobotStatuses),
       connect: (robotId) => invoke(IpcChannel.RobotConnect, robotId),
       disconnect: (robotId) => invoke(IpcChannel.RobotDisconnect, robotId),
       command: (robotId, command) => invoke(IpcChannel.RobotCommand, robotId, command),
