@@ -44,6 +44,8 @@ export const IpcChannel = {
   RobotListChanged: 'robot:list-changed',
   BrokerChanged: 'broker:changed',
   TelemetryFrame: 'telemetry:frame',
+  PointCloudFrame: 'robot:point-cloud',
+  ObjectsFrame: 'robot:objects',
   LogEntry: 'log:entry',
   ProvisionOutput: 'provision:output',
   ProvisionExit: 'provision:exit',
@@ -64,6 +66,8 @@ export const PUSH_CHANNELS: readonly IpcChannelName[] = [
   IpcChannel.RobotListChanged,
   IpcChannel.BrokerChanged,
   IpcChannel.TelemetryFrame,
+  IpcChannel.PointCloudFrame,
+  IpcChannel.ObjectsFrame,
   IpcChannel.LogEntry,
   IpcChannel.ProvisionOutput,
   IpcChannel.ProvisionExit,
@@ -151,6 +155,55 @@ export interface TelemetryFrame {
 }
 
 export type RobotMode = 'idle' | 'running' | 'homing' | 'estop'
+
+/**
+ * The 3D surroundings of a connected robot: points within `range` metres of it, in its base
+ * frame (REP 103: x forward, y left, z up). Streams while connected, for robots that have a
+ * 3D sensor (the simulator, or a bridge that publishes `cloud`).
+ */
+export interface PointCloudFrame {
+  robotId: string
+  /** capture time, ms since epoch (robot clock) */
+  timestamp: number
+  count: number
+  /** `count` points as x, y, z little-endian int16, in units of `scale` metres */
+  points: Uint8Array
+  /** metres per coordinate unit */
+  scale: number
+  /** metres: the robot sends only points this close to itself */
+  range: number
+}
+
+/** An object the robot recognised, in its base frame (same axes as `PointCloudFrame`). */
+export interface DetectedObject {
+  /** Tracker id; absent for untracked detections. */
+  id?: string
+  /** e.g. `pedestrian`, `car`, `unknown` */
+  label: string
+  /** 0..1: how sure the robot is of `label` */
+  confidence: number
+  /** centre, metres */
+  x: number
+  y: number
+  z: number
+  /** heading, radians about z */
+  yaw: number
+  /** metres along the object's own x, y, z: length, width, height */
+  size: [number, number, number]
+  shape: 'box' | 'cylinder' | 'polygon'
+  /** m/s, when the robot knows it */
+  speed?: number
+}
+
+/** The objects a connected robot currently recognises (streams while connected), nearest first. */
+export interface ObjectsFrame {
+  robotId: string
+  /** ms since epoch (robot clock) */
+  timestamp: number
+  /** the robot's base frame name, e.g. `base_link` */
+  frame: string
+  objects: DetectedObject[]
+}
 
 export type RobotCommand =
   | { type: 'home' }
@@ -442,6 +495,8 @@ export interface AmphixApi {
     onListChanged(listener: (robots: RobotDescriptor[]) => void): Unsubscribe
     onStatus(listener: (status: RobotStatus) => void): Unsubscribe
     onTelemetry(listener: (frame: TelemetryFrame) => void): Unsubscribe
+    onPointCloud(listener: (frame: PointCloudFrame) => void): Unsubscribe
+    onObjects(listener: (frame: ObjectsFrame) => void): Unsubscribe
   }
   /** MQTT brokers; robots announced on them join the robot list by themselves. */
   broker: {

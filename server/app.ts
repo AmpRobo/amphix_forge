@@ -222,6 +222,17 @@ async function serveStatic(root: string, pathname: string, res: http.ServerRespo
 
 // ---------------------------------------------------------------- server
 
+/**
+ * JSON replacer for push payloads: SSE carries text, so binary fields (point clouds) travel as
+ * `{"$bytes": "<base64>"}`; `src/platform.ts` turns them back into a `Uint8Array`.
+ */
+function bytesToJson(this: unknown, key: string, value: unknown) {
+  // `this[key]` is the value before `toJSON`, which turns a Buffer into `{type, data: [...]}`.
+  const raw = (this as Record<string, unknown>)[key]
+  if (raw instanceof Uint8Array) return { $bytes: Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64') }
+  return value
+}
+
 export async function startServer(opts: ServerOptions): Promise<http.Server> {
   const token = opts.token || (await loadOrCreateToken(opts.dataDir))
   const secure = !!(opts.cert && opts.key)
@@ -232,7 +243,7 @@ export async function startServer(opts: ServerOptions): Promise<http.Server> {
   const clients = new Set<http.ServerResponse>()
   addEventSink((channel, payload) => {
     if (clients.size === 0) return
-    const frame = `event: ${channel}\ndata: ${JSON.stringify(payload ?? null)}\n\n`
+    const frame = `event: ${channel}\ndata: ${JSON.stringify(payload ?? null, bytesToJson)}\n\n`
     for (const res of clients) {
       if (res.writableLength > MAX_SSE_BACKLOG_BYTES) {
         log.warn('Dropping a slow event-stream client')

@@ -6,6 +6,8 @@ import {
   createSimState,
   stepSimulation,
 } from '../backend/robots/simulation'
+import { decodeCloud, encodeCloud, parseObjects } from '../backend/robots/bridgeProtocol'
+import { SIM_CLOUD_RANGE_M, SIM_CLOUD_SCALE, WALK_RADIUS_M, simulatedCloud, simulatedObjects, walkerPosition } from '../backend/robots/simScene'
 
 function run(state: ReturnType<typeof createSimState>, seconds: number, dt = 0.05) {
   for (let t = 0; t < seconds; t += dt) state = stepSimulation(state, dt)
@@ -64,5 +66,56 @@ describe('simulated arm', () => {
 
     s = run(applyCommand(s, { type: 'home' }).state, 1)
     expect(applyCommand(s, { type: 'run' }).state.mode).toBe('running')
+  })
+})
+
+describe('simulated 3D sensor', () => {
+  const points = (xyz: Int16Array, scale: number) =>
+    Array.from({ length: xyz.length / 3 }, (_, i) => [xyz[i * 3] * scale, xyz[i * 3 + 1] * scale, xyz[i * 3 + 2] * scale])
+
+  it('sends a cropped cloud that fits the wire format', () => {
+    const cloud = simulatedCloud(1_000)
+    expect(cloud).toMatchObject({ t: 1_000, scale: SIM_CLOUD_SCALE, range: SIM_CLOUD_RANGE_M })
+    const pts = points(cloud.xyz, cloud.scale)
+    expect(pts.length).toBeGreaterThan(5_000)
+    expect(pts.length).toBeLessThan(50_000)
+    // Everything within range (plus rounding), and the floor is there.
+    expect(Math.max(...pts.map(([x, y, z]) => Math.hypot(x, y, z)))).toBeLessThanOrEqual(SIM_CLOUD_RANGE_M + 0.002)
+    expect(pts.filter(([, , z]) => Math.abs(z) < 0.02).length).toBeGreaterThan(1_000)
+    expect(decodeCloud('sim', encodeCloud(cloud))?.count).toBe(pts.length)
+  })
+
+  it('moves the walker between frames', () => {
+    const near = ([wx, wy]: [number, number], xyz: Int16Array) =>
+      points(xyz, SIM_CLOUD_SCALE).filter(([x, y, z]) => z > 1.0 && Math.hypot(x - wx, y - wy) < 0.25).length
+    const at0 = walkerPosition(0)
+    const at5 = walkerPosition(5)
+    expect(Math.hypot(at0[0] - at5[0], at0[1] - at5[1])).toBeGreaterThan(1)
+    expect(Math.hypot(...at0)).toBeCloseTo(WALK_RADIUS_M)
+    // The walker's upper body shows where it is now and is gone from where it was.
+    expect(near(at5, simulatedCloud(5_000).xyz)).toBeGreaterThan(50)
+    expect(near(at0, simulatedCloud(5_000).xyz)).toBe(0)
+  })
+})
+
+describe('simulated detector', () => {
+  it('recognises the walker where it is, moving, and the table', () => {
+    for (const ms of [0, 2_500, 9_000]) {
+      const frame = parseObjects('sim', JSON.parse(JSON.stringify(simulatedObjects(ms))))!
+      expect(frame.objects.map((o) => o.label).sort()).toEqual(['pedestrian', 'table'])
+      const walker = frame.objects.find((o) => o.label === 'pedestrian')!
+      const [wx, wy] = walkerPosition(ms / 1000)
+      expect(walker).toMatchObject({ id: 'sim-walker-1', shape: 'cylinder' })
+      expect(walker.x).toBeCloseTo(wx)
+      expect(walker.y).toBeCloseTo(wy)
+      expect(walker.speed).toBeGreaterThan(0.3)
+      // Heading along the circle: perpendicular to the radius.
+      expect(Math.cos(walker.yaw) * wx + Math.sin(walker.yaw) * wy).toBeCloseTo(0)
+      expect(walker.confidence).toBeGreaterThan(0.7)
+      expect(walker.confidence).toBeLessThanOrEqual(1)
+      // Nearest first.
+      const d = frame.objects.map((o) => Math.hypot(o.x, o.y, o.z))
+      expect(d).toEqual([...d].sort((a, b) => a - b))
+    }
   })
 })

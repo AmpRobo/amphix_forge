@@ -10,12 +10,26 @@
  *   state       retained, QoS 1   {"mode", "battery", "temperature", "t"}: last known, on change
  *   telemetry   QoS 0             {"t", "joints", "battery", "temperature", "cpu", "memory", "mode"} at rate_hz,
  *                                 only while some client sent `watch` in the last few seconds
+ *   cloud       QoS 0             binary point cloud around the robot (see `encodeCloud`), like telemetry
+ *                                 only while watched; optional: robots without a 3D sensor never send it
+ *   objects     QoS 0             {"t", "frame", "objects": [{"id"?, "label", "confidence", "x", "y", "z",
+ *                                 "yaw", "size": [l, w, h], "shape", "speed"?}]}: recognised objects in the
+ *                                 robot's base frame, nearest first; only while watched, optional
  *   watch       QoS 0             {"client"}: a viewer heartbeat, every WATCH_PERIOD_MS
  *   command     QoS 1             {"id", "reply_to", "command": {"type"}}; never retained
  *   result/<c>  QoS 1             {"id", "ok", "message"?}: reply for client <c>
  */
 import { randomBytes } from 'node:crypto'
-import type { DiscoveredRobot, RobotDescriptor, RobotLastState, RobotMode, TelemetryFrame } from '../../shared/ipc'
+import type {
+  DetectedObject,
+  DiscoveredRobot,
+  ObjectsFrame,
+  PointCloudFrame,
+  RobotDescriptor,
+  RobotLastState,
+  RobotMode,
+  TelemetryFrame,
+} from '../../shared/ipc'
 
 export const PROTOCOL_VERSION = 2
 export const DEFAULT_TOPIC_PREFIX = 'amphix/v1'
@@ -53,7 +67,7 @@ export function isValidPrefix(prefix: string): boolean {
   return prefix.length > 0 && prefix.length <= 128 && prefix.split('/').every(isTopicLevel)
 }
 
-export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'result'
+export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'cloud' | 'objects' | 'result'
 
 export function robotTopics(prefix: string, robotId: string) {
   const base = `${prefix}/robots/${robotId}`
@@ -62,6 +76,8 @@ export function robotTopics(prefix: string, robotId: string) {
     status: `${base}/status`,
     state: `${base}/state`,
     telemetry: `${base}/telemetry`,
+    cloud: `${base}/cloud`,
+    objects: `${base}/objects`,
     watch: `${base}/watch`,
     command: `${base}/command`,
     result: (clientId: string) => `${base}/result/${clientId}`,
@@ -84,8 +100,9 @@ export function parseRobotTopic(prefix: string, topic: string): { robotId: strin
   if (!topic.startsWith(head)) return undefined
   const [robotId, kind] = topic.slice(head.length).split('/')
   if (!robotId || !isTopicLevel(robotId)) return undefined
-  if (kind === 'info' || kind === 'status' || kind === 'state' || kind === 'telemetry' || kind === 'result') {
-    return { robotId, kind }
+  const kinds: readonly string[] = ['info', 'status', 'state', 'telemetry', 'cloud', 'objects', 'result']
+  if (kinds.includes(kind)) {
+    return { robotId, kind: kind as RobotTopicKind }
   }
   return undefined
 }
@@ -149,6 +166,111 @@ export function telemetryToFrame(robotId: string, m: Record<string, unknown>): T
 
 export function commandPayload(id: string, replyTo: string, type: string): string {
   return JSON.stringify({ id, reply_to: replyTo, command: { type } })
+}
+
+// ------------------------------------------------------------------ point clouds
+
+/*
+ * `cloud` payload, all little-endian:
+ *
+ *   offset  size       field
+ *        0  4          magic "AXPC"
+ *        4  1          version (CLOUD_VERSION)
+ *        5  3          reserved, 0
+ *        8  8          float64  t: capture time, ms since epoch (robot clock)
+ *       16  4          float32  scale: metres per coordinate unit, e.g. 0.001 (mm)
+ *       20  4          float32  range: the robot kept the points within this many metres of itself
+ *       24  4          uint32   count: number of points
+ *       28  6 * count  int16 x, y, z per point, in the robot's base frame (REP 103: x forward, y left, z up)
+ *
+ * The robot crops to `range`, voxel-downsamples (a few cm) and rate-limits (5-10 Hz) before
+ * publishing, so a frame stays around 100 KB.
+ */
+export const CLOUD_VERSION = 1
+export const CLOUD_HEADER_BYTES = 28
+/** Larger frames are dropped: 500k points is 3 MB, far more than a cropped, downsampled cloud. */
+export const MAX_CLOUD_POINTS = 500_000
+const CLOUD_MAGIC = [0x41, 0x58, 0x50, 0x43] // "AXPC"
+
+export interface CloudPayload {
+  /** ms since epoch */
+  t: number
+  /** metres per unit */
+  scale: number
+  /** metres */
+  range: number
+  /** x, y, z per point, in `scale` units */
+  xyz: Int16Array
+}
+
+/** Build a `cloud` payload (the bridge's job; used by tests and the simulator). */
+export function encodeCloud({ t, scale, range, xyz }: CloudPayload): Uint8Array {
+  if (xyz.length % 3 !== 0) throw new Error('xyz must hold whole points (x, y, z)')
+  const out = new Uint8Array(CLOUD_HEADER_BYTES + xyz.length * 2)
+  const view = new DataView(out.buffer)
+  out.set(CLOUD_MAGIC, 0)
+  view.setUint8(4, CLOUD_VERSION)
+  view.setFloat64(8, t, true)
+  view.setFloat32(16, scale, true)
+  view.setFloat32(20, range, true)
+  view.setUint32(24, xyz.length / 3, true)
+  for (let i = 0; i < xyz.length; i++) view.setInt16(CLOUD_HEADER_BYTES + i * 2, xyz[i], true)
+  return out
+}
+
+/** A `cloud` payload as a frame for the UI; `undefined` when malformed. */
+export function decodeCloud(robotId: string, payload: Uint8Array): PointCloudFrame | undefined {
+  if (payload.byteLength < CLOUD_HEADER_BYTES || CLOUD_MAGIC.some((b, i) => payload[i] !== b)) return undefined
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+  if (view.getUint8(4) !== CLOUD_VERSION) return undefined
+  const t = view.getFloat64(8, true)
+  const scale = view.getFloat32(16, true)
+  const range = view.getFloat32(20, true)
+  const count = view.getUint32(24, true)
+  if (!(scale > 0 && Number.isFinite(scale)) || !(range > 0 && Number.isFinite(range))) return undefined
+  if (count > MAX_CLOUD_POINTS || payload.byteLength !== CLOUD_HEADER_BYTES + count * 6) return undefined
+  // A plain Uint8Array of its own (not `Buffer.slice`, which shares memory): MQTT payloads can sit
+  // in a pooled buffer, and IPC would copy that whole buffer to the UI.
+  const points = new Uint8Array(count * 6)
+  points.set(payload.subarray(CLOUD_HEADER_BYTES))
+  return { robotId, timestamp: Number.isFinite(t) ? t : Date.now(), count, points, scale, range }
+}
+
+// ------------------------------------------------------------------ objects
+
+/** More objects than this in one frame are dropped (nearest kept). */
+export const MAX_OBJECTS = 500
+const SHAPES: readonly DetectedObject['shape'][] = ['box', 'cylinder', 'polygon']
+
+/** One `objects` entry; `undefined` when it lacks a position. */
+function parseObject(m: unknown): DetectedObject | undefined {
+  if (!m || typeof m !== 'object') return undefined
+  const o = m as Record<string, unknown>
+  const x = num(o.x)
+  const y = num(o.y)
+  const z = num(o.z)
+  if (x === undefined || y === undefined || z === undefined) return undefined
+  const size = Array.isArray(o.size) ? o.size.map((v) => Math.max(0, num(v) ?? 0)) : []
+  const speed = num(o.speed)
+  return {
+    ...(typeof o.id === 'string' && o.id ? { id: o.id.slice(0, 64) } : {}),
+    label: str(o.label).slice(0, 64) || 'unknown',
+    confidence: Math.min(1, Math.max(0, num(o.confidence) ?? 0)),
+    x,
+    y,
+    z,
+    yaw: num(o.yaw) ?? 0,
+    size: [size[0] ?? 0, size[1] ?? 0, size[2] ?? 0],
+    shape: SHAPES.includes(o.shape as DetectedObject['shape']) ? (o.shape as DetectedObject['shape']) : 'box',
+    ...(speed !== undefined ? { speed: Math.abs(speed) } : {}),
+  }
+}
+
+/** An `objects` payload as a frame; `undefined` when it is not one. Malformed entries are skipped. */
+export function parseObjects(robotId: string, m: Record<string, unknown>): ObjectsFrame | undefined {
+  if (!Array.isArray(m.objects)) return undefined
+  const objects = m.objects.slice(0, MAX_OBJECTS).map(parseObject).filter((o): o is DetectedObject => !!o)
+  return { robotId, timestamp: num(m.t) ?? Date.now(), frame: str(m.frame) || 'base_link', objects }
 }
 
 // ------------------------------------------------------------------ broker URLs

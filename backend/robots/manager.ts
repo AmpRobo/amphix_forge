@@ -59,6 +59,8 @@ class RobotManager {
     this.drivers.set(id, driver)
     this.status.set(id, { robotId: id, state: 'disconnected' })
     driver.onTelemetry((frame) => broadcast(IpcChannel.TelemetryFrame, frame))
+    driver.onPointCloud?.((frame) => broadcast(IpcChannel.PointCloudFrame, frame))
+    driver.onObjects?.((frame) => broadcast(IpcChannel.ObjectsFrame, frame))
     driver.onDescriptorChanged?.(() => {
       if (this.drivers.get(id) === driver) this.listChanged()
     })
@@ -307,6 +309,8 @@ class RobotManager {
         else entry.early.set(robotId, { ...entry.early.get(robotId), state })
       },
       telemetry: (robotId, payload) => entry.robots.get(robotId)?.handleTelemetry(payload),
+      cloud: (robotId, payload) => entry.robots.get(robotId)?.handleCloud(payload),
+      objects: (robotId, payload) => entry.robots.get(robotId)?.handleObjects(payload),
     })
     this.brokers.set(settings.id, entry)
     entry.connection.start()

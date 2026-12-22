@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { RobotCommand } from '@shared/ipc'
 import { JointChart } from '@/components/JointChart'
 import { JointTable } from '@/components/JointTable'
@@ -7,6 +7,9 @@ import { VideoPanel } from '@/components/VideoPanel'
 import { Button, Card, ConnectionBadge, EmptyState, Stat } from '@/components/ui'
 import { useI18n } from '@/i18n'
 import { useRobots } from '@/state/robots'
+
+// Three.js is large: load it only once a robot is connected and the view is shown.
+const PointCloudView = lazy(() => import('@/components/PointCloudView'))
 
 export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
   const { robots, selected, select, connect, disconnect, command } = useRobots()
@@ -98,6 +101,16 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
           unit={online ? 'Hz' : undefined}
         />
       </div>
+
+      <Card title={t('cloud.title')}>
+        {online ? (
+          <Suspense fallback={<div className='h-[28rem] rounded-lg border border-ink-800 bg-ink-950' />}>
+            <PointCloudView key={descriptor.id} robotId={descriptor.id} arm={descriptor.transport === 'simulated'} />
+          </Suspense>
+        ) : (
+          <div className='grid h-52 place-items-center text-sm text-ink-400'>{t('cloud.connect')}</div>
+        )}
+      </Card>
 
       <VideoPanel key={descriptor.id} robotId={descriptor.id} robotName={descriptor.name} />
 

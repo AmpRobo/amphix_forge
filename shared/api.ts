@@ -25,6 +25,8 @@ export function createAmphixApi({ invoke, subscribe }: Transport): AmphixApi {
       onListChanged: (listener) => subscribe(IpcChannel.RobotListChanged, listener),
       onStatus: (listener) => subscribe(IpcChannel.RobotStatus, listener),
       onTelemetry: (listener) => subscribe(IpcChannel.TelemetryFrame, listener),
+      onPointCloud: (listener) => subscribe(IpcChannel.PointCloudFrame, listener),
+      onObjects: (listener) => subscribe(IpcChannel.ObjectsFrame, listener),
     },
     broker: {
       list: () => invoke(IpcChannel.BrokerList),

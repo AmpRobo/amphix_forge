@@ -34,6 +34,10 @@ export interface BrokerListener {
   robotStatus(robotId: string, online: boolean): void
   robotState(robotId: string, state: RobotLastState): void
   telemetry(robotId: string, payload: Record<string, unknown>): void
+  /** Binary `cloud` payload of a watched robot (see `decodeCloud`). */
+  cloud(robotId: string, payload: Buffer): void
+  /** `objects` payload of a watched robot (see `parseObjects`). */
+  objects(robotId: string, payload: Record<string, unknown>): void
 }
 
 interface Pending {
@@ -86,7 +90,7 @@ export class BrokerConnection {
     client.on('connect', () => {
       // Clean session: subscribe again on every (re)connect. Retained info/status/state follow.
       const topics = [...fleetSubscriptions(this.settings.topicPrefix, this.clientId)]
-      for (const robotId of this.watched) topics.push(robotTopics(this.settings.topicPrefix, robotId).telemetry)
+      for (const robotId of this.watched) topics.push(...this.streamTopics(robotId))
       client.subscribe(topics, { qos: 1 }, (err) => {
         if (err) this.setState('error', `Subscribe failed: ${err.message}`)
       })
@@ -122,14 +126,14 @@ export class BrokerConnection {
   watch(robotId: string) {
     if (this.watched.has(robotId)) return
     this.watched.add(robotId)
-    this.client?.subscribe(robotTopics(this.settings.topicPrefix, robotId).telemetry, { qos: 0 })
+    this.client?.subscribe(this.streamTopics(robotId), { qos: 0 })
     this.sendWatch(robotId)
     this.updateWatchTimer()
   }
 
   unwatch(robotId: string) {
     if (!this.watched.delete(robotId)) return
-    this.client?.unsubscribe(robotTopics(this.settings.topicPrefix, robotId).telemetry)
+    this.client?.unsubscribe(this.streamTopics(robotId))
     this.updateWatchTimer()
   }
 
@@ -152,10 +156,21 @@ export class BrokerConnection {
 
   // ------------------------------------------------------------ internals
 
+  /** What a watched robot streams. */
+  private streamTopics(robotId: string) {
+    const t = robotTopics(this.settings.topicPrefix, robotId)
+    return [t.telemetry, t.cloud, t.objects]
+  }
+
   private handle(topic: string, payload: Buffer, retained: boolean) {
     const parsed = parseRobotTopic(this.settings.topicPrefix, topic)
     if (!parsed) return
     const { robotId, kind } = parsed
+    if (kind === 'cloud') {
+      // Binary, not JSON.
+      if (!retained && this.watched.has(robotId)) this.listener.cloud(robotId, payload)
+      return
+    }
     if (kind === 'info' && payload.length === 0) {
       this.listener.robotInfo(robotId, undefined)
       return
@@ -176,6 +191,9 @@ export class BrokerConnection {
       }
       case 'telemetry':
         if (!retained && this.watched.has(robotId)) this.listener.telemetry(robotId, message)
+        break
+      case 'objects':
+        if (!retained && this.watched.has(robotId)) this.listener.objects(robotId, message)
         break
       case 'result': {
         const id = typeof message.id === 'string' ? message.id : ''

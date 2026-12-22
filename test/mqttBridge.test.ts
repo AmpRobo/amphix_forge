@@ -2,14 +2,18 @@ import net from 'node:net'
 import { Aedes } from 'aedes'
 import mqtt, { type MqttClient } from 'mqtt'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ConnectionState, RobotDescriptor, RobotLastState, TelemetryFrame } from '../shared/ipc'
+import type { ConnectionState, ObjectsFrame, PointCloudFrame, RobotDescriptor, RobotLastState, TelemetryFrame } from '../shared/ipc'
 import {
+  CLOUD_HEADER_BYTES,
   broadcastAddresses,
+  decodeCloud,
   dedupeDiscovered,
+  encodeCloud,
   isValidPrefix,
   mergeDescriptor,
   normalizeBrokerUrl,
   parseAnnounce,
+  parseObjects,
   parseRobotTopic,
   parseState,
   robotTopics,
@@ -37,6 +41,8 @@ describe('MQTT protocol helpers', () => {
     expect(t.result('c1')).toBe('amphix/v1/robots/snake/result/c1')
     expect(parseRobotTopic(PREFIX, t.telemetry)).toEqual({ robotId: 'snake', kind: 'telemetry' })
     expect(parseRobotTopic(PREFIX, t.result('c1'))).toEqual({ robotId: 'snake', kind: 'result' })
+    expect(parseRobotTopic(PREFIX, t.cloud)).toEqual({ robotId: 'snake', kind: 'cloud' })
+    expect(parseRobotTopic(PREFIX, t.objects)).toEqual({ robotId: 'snake', kind: 'objects' })
     expect(parseRobotTopic(PREFIX, t.command)).toBeUndefined()
     expect(parseRobotTopic(PREFIX, 'other/robots/snake/info')).toBeUndefined()
     expect(isValidPrefix('amphix/v1')).toBe(true)
@@ -100,6 +106,72 @@ describe('MQTT protocol helpers', () => {
   })
 })
 
+describe('point cloud payloads', () => {
+  const xyz = Int16Array.from([1000, -2000, 300, -32768, 32767, 0])
+
+  it('round-trips through the wire format', () => {
+    const wire = encodeCloud({ t: 1234.5, scale: 0.001, range: 5, xyz })
+    expect(wire.byteLength).toBe(CLOUD_HEADER_BYTES + 12)
+    expect(String.fromCharCode(...wire.subarray(0, 4))).toBe('AXPC')
+    const frame = decodeCloud('r', wire)!
+    expect(frame).toMatchObject({ robotId: 'r', timestamp: 1234.5, count: 2, scale: expect.closeTo(0.001, 9), range: 5 })
+    const view = new DataView(frame.points.buffer, frame.points.byteOffset, frame.points.byteLength)
+    expect(Array.from({ length: 6 }, (_, i) => view.getInt16(i * 2, true))).toEqual(Array.from(xyz))
+  })
+
+  it('copies the points out of a shared buffer', () => {
+    // A Buffer inside a larger allocation, like a pooled MQTT payload, at an odd offset.
+    const wire = encodeCloud({ t: 1, scale: 0.01, range: 5, xyz })
+    const pool = Buffer.alloc(wire.byteLength + 101)
+    pool.set(wire, 101)
+    const frame = decodeCloud('r', pool.subarray(101))!
+    expect(frame.count).toBe(2)
+    expect(frame.points.byteOffset).toBe(0)
+    expect(frame.points.buffer.byteLength).toBe(12)
+    expect(Buffer.isBuffer(frame.points)).toBe(false)
+  })
+
+  it('rejects malformed payloads', () => {
+    const good = encodeCloud({ t: 1, scale: 0.001, range: 5, xyz })
+    const patched = (offset: number, write: (v: DataView) => void) => {
+      const copy = good.slice()
+      write(new DataView(copy.buffer))
+      return decodeCloud('r', copy.subarray(0, offset < 0 ? copy.byteLength + offset : copy.byteLength))
+    }
+    expect(decodeCloud('r', good.subarray(0, 10))).toBeUndefined()
+    expect(patched(0, (v) => v.setUint8(0, 0x42))).toBeUndefined() // magic
+    expect(patched(0, (v) => v.setUint8(4, 9))).toBeUndefined() // version
+    expect(patched(0, (v) => v.setFloat32(16, 0, true))).toBeUndefined() // scale
+    expect(patched(0, (v) => v.setFloat32(20, Number.NaN, true))).toBeUndefined() // range
+    expect(patched(0, (v) => v.setUint32(24, 3, true))).toBeUndefined() // count vs length
+    expect(patched(-1, () => {})).toBeUndefined() // truncated
+    expect(() => encodeCloud({ t: 1, scale: 1, range: 1, xyz: new Int16Array(4) })).toThrow()
+  })
+})
+
+describe('objects payloads', () => {
+  it('parses the bridge layout and skips malformed entries', () => {
+    const frame = parseObjects('r', {
+      t: 7,
+      frame: 'base_link',
+      objects: [
+        { id: 'abc', label: 'pedestrian', confidence: 0.877, x: 1.2, y: -0.5, z: 0.85, yaw: 0.5, size: [0.5, 0.5, 1.7], shape: 'cylinder', speed: 1.2 },
+        { label: 'car', confidence: 3, x: 4, y: 0, z: 0.7, size: [4.2, 1.8], shape: 'blob', speed: -2 },
+        { label: 'no position' },
+        'garbage',
+      ],
+    })!
+    expect(frame).toMatchObject({ robotId: 'r', timestamp: 7, frame: 'base_link' })
+    expect(frame.objects).toEqual([
+      { id: 'abc', label: 'pedestrian', confidence: 0.877, x: 1.2, y: -0.5, z: 0.85, yaw: 0.5, size: [0.5, 0.5, 1.7], shape: 'cylinder', speed: 1.2 },
+      // Clamped confidence, padded size, unknown shape -> box, speed as a magnitude, no id.
+      { label: 'car', confidence: 1, x: 4, y: 0, z: 0.7, yaw: 0, size: [4.2, 1.8, 0], shape: 'box', speed: 2 },
+    ])
+    expect(parseObjects('r', { t: 1, objects: [] })).toMatchObject({ frame: 'base_link', objects: [] })
+    expect(parseObjects('r', { t: 1 })).toBeUndefined()
+  })
+})
+
 // ------------------------------------------------------------------ against a real (in-process) broker
 
 interface TestBroker {
@@ -139,6 +211,8 @@ async function startFakeBridge(url: string, robotId = 'snake'): Promise<MqttClie
   const timer = setInterval(() => {
     if (Date.now() < watchedUntil) {
       client.publish(t.telemetry, JSON.stringify({ t: Date.now(), joints: [n++, null], battery: 80, temperature: null, mode }))
+      client.publish(t.cloud, Buffer.from(encodeCloud({ t: Date.now(), scale: 0.001, range: 5, xyz: Int16Array.from([n, 0, 0, 0, n, 0]) })))
+      client.publish(t.objects, JSON.stringify({ t: Date.now(), frame: 'base_link', objects: [{ label: 'pedestrian', confidence: 0.9, x: 1, y: 0, z: 0.8, yaw: 0, size: [0.5, 0.5, 1.7], shape: 'cylinder' }] }))
     }
   }, 20)
   client.on('close', () => clearInterval(timer))
@@ -186,6 +260,8 @@ function connectApp(url: string, password?: string) {
       robots.get(robotId)?.updateState(state)
     },
     telemetry: (robotId, payload) => robots.get(robotId)?.handleTelemetry(payload),
+    cloud: (robotId, payload) => robots.get(robotId)?.handleCloud(payload),
+    objects: (robotId, payload) => robots.get(robotId)?.handleObjects(payload),
   }
   broker = new BrokerConnection(
     { id: 'b1', name: 'test', url, topicPrefix: PREFIX, username: password ? 'forge' : undefined, password },
@@ -216,10 +292,18 @@ describe('MQTT link (app <-> broker <-> bridge)', () => {
     expect(robot.descriptor.lastState).toMatchObject({ mode: 'idle', battery: 80 })
 
     const frames: TelemetryFrame[] = []
+    const clouds: PointCloudFrame[] = []
+    const objects: ObjectsFrame[] = []
     robot.onTelemetry((f) => frames.push(f))
+    robot.onPointCloud((f) => clouds.push(f))
+    robot.onObjects((f) => objects.push(f))
     await robot.connect()
     await expect.poll(() => frames.length, { timeout: 2000 }).toBeGreaterThan(3)
     expect(frames[0]).toMatchObject({ robotId: 'mqtt:b1:snake', joints: [expect.any(Number), null], battery: 80 })
+    await expect.poll(() => clouds.length, { timeout: 2000 }).toBeGreaterThan(1)
+    expect(clouds[0]).toMatchObject({ robotId: 'mqtt:b1:snake', count: 2, range: 5 })
+    await expect.poll(() => objects.length, { timeout: 2000 }).toBeGreaterThan(1)
+    expect(objects[0]).toMatchObject({ robotId: 'mqtt:b1:snake', frame: 'base_link', objects: [{ label: 'pedestrian', shape: 'cylinder' }] })
 
     expect(await robot.command({ type: 'estop' })).toEqual({ ok: true })
     expect(await robot.command({ type: 'run' })).toEqual({ ok: false, message: 'E-stop is latched. Home the robot first.' })
@@ -227,6 +311,10 @@ describe('MQTT link (app <-> broker <-> bridge)', () => {
 
     await robot.disconnect()
     expect(await robot.command({ type: 'home' })).toMatchObject({ ok: false })
+    // Unwatched: no more clouds or objects reach the app.
+    const seen = [clouds.length, objects.length]
+    await new Promise((r) => setTimeout(r, 200))
+    expect([clouds.length, objects.length]).toEqual(seen)
   })
 
   it('reports the bridge dropping off through its last will', async () => {
