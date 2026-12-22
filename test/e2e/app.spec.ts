@@ -28,6 +28,12 @@ test.beforeAll(async () => {
   page = await app.firstWindow()
 })
 
+/** Picks an option of the custom listbox `Select` (src/components/Select.tsx) that replaced native `<select>`s. */
+async function choose(combobox: string, option: string) {
+  await page.getByRole('combobox', { name: combobox }).click()
+  await page.getByRole('option', { name: option, exact: true }).click()
+}
+
 test.afterAll(async () => {
   if (page) await page.screenshot({ path: 'test/screenshots/e2e.png' })
   await app?.close()
@@ -39,8 +45,12 @@ test('window title', async () => {
 })
 
 test('connects to the simulated arm and streams telemetry', async () => {
-  await page.getByRole('button', { name: 'Connect' }).first().click()
-  await expect(page.getByText('Connected').first()).toBeVisible({ timeout: 5_000 })
+  // The Dashboard tab lists the robots; Open shows the chosen one on the Robots tab.
+  const arm = page.getByRole('row', { name: /AmphiX Arm \(Sim\)/ })
+  await arm.getByRole('button', { name: 'Connect' }).click()
+  await expect(arm.getByText('Connected')).toBeVisible({ timeout: 5_000 })
+  await arm.getByRole('button', { name: 'Open' }).click()
+  await expect(page.getByRole('combobox', { name: 'Active robot' })).toHaveText('AmphiX Arm (Sim)')
   await page.getByRole('button', { name: 'Run demo trajectory' }).click()
   await expect(page.getByText('RUNNING')).toBeVisible({ timeout: 5_000 })
   await page.waitForTimeout(3_000) // let the chart fill for the screenshot
@@ -112,7 +122,7 @@ test('builds an options form from the script header and passes values as env', a
 
   await expect(page.getByText('Flash controller firmware')).toBeVisible()
   await expect(page.getByText('Flashes the motor controller over serial.')).toBeVisible()
-  await expect(page.getByLabel('Serial port')).toHaveValue('/dev/ttyUSB0')
+  await expect(page.getByRole('combobox', { name: 'Serial port' })).toHaveText('/dev/ttyUSB0')
   await expect(page.getByLabel('Robot host')).toHaveValue('robot 1.local')
 
   // Out-of-range number blocks Run.
@@ -121,7 +131,7 @@ test('builds an options form from the script header and passes values as env', a
   await expect(page.getByRole('button', { name: 'Run flash.sh' })).toBeDisabled()
 
   await page.getByLabel('Baud rate').fill('921600')
-  await page.getByLabel('Serial port').selectOption('/dev/ttyACM0')
+  await choose('Serial port', '/dev/ttyACM0')
   await page.getByLabel('Verify after flashing').uncheck()
   await page.getByRole('button', { name: 'Run flash.sh' }).click()
   await expect(page.getByText('port=/dev/ttyACM0 baud=921600 verify=false host=robot 1.local')).toBeVisible({ timeout: 5_000 })
@@ -130,25 +140,25 @@ test('builds an options form from the script header and passes values as env', a
   // Values are remembered per script.
   await page.reload()
   await page.getByRole('button', { name: 'Provision' }).click()
-  await expect(page.getByLabel('Serial port')).toHaveValue('/dev/ttyACM0')
+  await expect(page.getByRole('combobox', { name: 'Serial port' })).toHaveText('/dev/ttyACM0')
   await expect(page.getByLabel('Baud rate')).toHaveValue('921600')
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
 test('switches the interface language and remembers it', async () => {
   await page.getByRole('button', { name: 'Settings' }).click()
-  const picker = page.getByLabel('Language')
-  await expect(picker).toHaveValue('en')
+  await expect(page.getByRole('combobox', { name: 'Language' })).toHaveText('English')
 
-  await picker.selectOption('ja')
+  await choose('Language', '日本語')
   await expect(page.getByRole('button', { name: 'ダッシュボード' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('ja')
 
   await page.reload()
   await page.getByRole('button', { name: '設定' }).click()
-  await page.getByLabel('言語').selectOption('zh')
+  await expect(page.getByRole('combobox', { name: '言語' })).toHaveText('日本語')
+  await choose('言語', '中文')
   await expect(page.getByRole('button', { name: '仪表盘' })).toBeVisible()
 
-  await page.getByLabel('语言').selectOption('en')
+  await choose('语言', 'English')
   await expect(page.getByRole('button', { name: 'Dashboard' })).toBeVisible()
 })

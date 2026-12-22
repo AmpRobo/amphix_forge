@@ -44,6 +44,7 @@ export function createCoreHandlers({ appInfo, dataDir }: CoreOptions): HandlerTa
     [IpcChannel.AppGetInfo]: appInfo,
 
     [IpcChannel.RobotList]: () => robotManager.list(),
+    [IpcChannel.RobotStatuses]: () => robotManager.statuses(),
     [IpcChannel.RobotConnect]: (robotId: string) => robotManager.connect(robotId),
     [IpcChannel.RobotDisconnect]: (robotId: string) => robotManager.disconnect(robotId),
     [IpcChannel.RobotCommand]: (robotId: string, command: RobotCommand) => robotManager.command(robotId, command),

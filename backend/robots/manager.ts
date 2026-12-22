@@ -47,7 +47,8 @@ function brokerIdFor(url: string, prefix: string) {
 
 class RobotManager {
   private drivers = new Map<string, RobotDriver>()
-  private states = new Map<string, ConnectionState>()
+  /** Last connection status of each registered robot, keyed by robot id. */
+  private status = new Map<string, RobotStatus>()
   private brokers = new Map<string, BrokerEntry>()
   private storePath: string | null = null
   private listTimer: NodeJS.Timeout | null = null
@@ -56,8 +57,10 @@ class RobotManager {
   register(driver: RobotDriver) {
     const { id } = driver.descriptor
     this.drivers.set(id, driver)
-    this.states.set(id, 'disconnected')
+    this.status.set(id, { robotId: id, state: 'disconnected' })
     driver.onTelemetry((frame) => broadcast(IpcChannel.TelemetryFrame, frame))
+    driver.onPointCloud?.((frame) => broadcast(IpcChannel.PointCloudFrame, frame))
+    driver.onObjects?.((frame) => broadcast(IpcChannel.ObjectsFrame, frame))
     driver.onDescriptorChanged?.(() => {
       if (this.drivers.get(id) === driver) this.listChanged()
     })
@@ -76,7 +79,7 @@ class RobotManager {
       return
     }
     this.drivers.delete(id)
-    this.states.delete(id)
+    this.status.delete(id)
     await driver.disconnect()
     broadcast(IpcChannel.RobotStatus, { robotId: id, state: 'disconnected' } satisfies RobotStatus)
     this.listChanged()
@@ -84,6 +87,11 @@ class RobotManager {
 
   list(): RobotDescriptor[] {
     return [...this.drivers.values()].map((d) => d.descriptor)
+  }
+
+  /** Current connection status of every robot, in `list()` order. */
+  statuses(): RobotStatus[] {
+    return [...this.drivers.keys()].map((robotId) => this.status.get(robotId) ?? { robotId, state: 'disconnected' })
   }
 
   /** Coalesce list broadcasts: presence / state updates can come in bursts. */
@@ -104,8 +112,8 @@ class RobotManager {
   }
 
   private setState(robotId: string, state: ConnectionState, message?: string): RobotStatus {
-    this.states.set(robotId, state)
     const status: RobotStatus = { robotId, state, message }
+    this.status.set(robotId, status)
     broadcast(IpcChannel.RobotStatus, status)
     return status
   }
@@ -113,7 +121,7 @@ class RobotManager {
   async connect(robotId: string): Promise<RobotStatus> {
     const driver = this.drivers.get(robotId)
     if (!driver) return { robotId, state: 'error', message: `Unknown robot "${robotId}"` }
-    const state = this.states.get(robotId)
+    const state = this.status.get(robotId)?.state
     if (state === 'connected' || state === 'connecting') return { robotId, state }
 
     this.setState(robotId, 'connecting')
@@ -301,6 +309,8 @@ class RobotManager {
         else entry.early.set(robotId, { ...entry.early.get(robotId), state })
       },
       telemetry: (robotId, payload) => entry.robots.get(robotId)?.handleTelemetry(payload),
+      cloud: (robotId, payload) => entry.robots.get(robotId)?.handleCloud(payload),
+      objects: (robotId, payload) => entry.robots.get(robotId)?.handleObjects(payload),
     })
     this.brokers.set(settings.id, entry)
     entry.connection.start()

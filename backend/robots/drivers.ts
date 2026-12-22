@@ -1,4 +1,6 @@
-import type { CommandResult, RobotCommand, RobotDescriptor, TelemetryFrame } from '../../shared/ipc'
+import type { CommandResult, ObjectsFrame, PointCloudFrame, RobotCommand, RobotDescriptor, TelemetryFrame } from '../../shared/ipc'
+import { decodeCloud, encodeCloud, parseObjects } from './bridgeProtocol'
+import { simulatedCloud, simulatedObjects } from './simScene'
 import { applyCommand, createSimState, stepSimulation, type SimState } from './simulation'
 
 /**
@@ -12,6 +14,10 @@ export interface RobotDriver {
   command(command: RobotCommand): Promise<CommandResult>
   /** Register the telemetry sink. Called once by the RobotManager. */
   onTelemetry(listener: (frame: TelemetryFrame) => void): void
+  /** Optional: register the point cloud sink, for robots with a 3D sensor. Called once by the RobotManager. */
+  onPointCloud?(listener: (frame: PointCloudFrame) => void): void
+  /** Optional: register the recognised-objects sink. Called once by the RobotManager. */
+  onObjects?(listener: (frame: ObjectsFrame) => void): void
   /** Optional: `descriptor` changed (the robot reported its name or joints). */
   onDescriptorChanged?(listener: () => void): void
   /** Optional: an established link dropped without `disconnect()` being called. */
@@ -19,11 +25,15 @@ export interface RobotDriver {
 }
 
 const TELEMETRY_HZ = 20
+/** The fake 3D sensor sends a cloud every this many telemetry frames (10 Hz). */
+const CLOUD_EVERY = 2
 
 export class SimulatedArmDriver implements RobotDriver {
   private state: SimState = createSimState()
   private timer: NodeJS.Timeout | null = null
   private listener: ((frame: TelemetryFrame) => void) | null = null
+  private cloudListener: ((frame: PointCloudFrame) => void) | null = null
+  private objectsListener: ((frame: ObjectsFrame) => void) | null = null
 
   constructor(readonly descriptor: RobotDescriptor) {}
 
@@ -32,8 +42,17 @@ export class SimulatedArmDriver implements RobotDriver {
     await new Promise((resolve) => setTimeout(resolve, 400))
     this.state = createSimState()
     const dt = 1 / TELEMETRY_HZ
+    let tick = 0
     this.timer = setInterval(() => {
       this.state = stepSimulation(this.state, dt)
+      if (tick++ % CLOUD_EVERY === 0) {
+        // Through the wire formats, so the simulator exercises the same decoders as real robots.
+        const now = Date.now()
+        const cloud = this.cloudListener && decodeCloud(this.descriptor.id, encodeCloud(simulatedCloud(now)))
+        if (cloud) this.cloudListener?.(cloud)
+        const objects = this.objectsListener && parseObjects(this.descriptor.id, JSON.parse(JSON.stringify(simulatedObjects(now))))
+        if (objects) this.objectsListener?.(objects)
+      }
       this.listener?.({
         robotId: this.descriptor.id,
         timestamp: Date.now(),
@@ -59,5 +78,13 @@ export class SimulatedArmDriver implements RobotDriver {
 
   onTelemetry(listener: (frame: TelemetryFrame) => void) {
     this.listener = listener
+  }
+
+  onPointCloud(listener: (frame: PointCloudFrame) => void) {
+    this.cloudListener = listener
+  }
+
+  onObjects(listener: (frame: ObjectsFrame) => void) {
+    this.objectsListener = listener
   }
 }

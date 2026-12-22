@@ -30,6 +30,15 @@ async function invoke(channel: string, ...args: unknown[]): Promise<any> {
   return body.result ?? undefined
 }
 
+/** JSON reviver: `{"$bytes": "<base64>"}` from the server (binary fields such as point clouds) -> Uint8Array. */
+function bytesFromJson(_key: string, value: unknown) {
+  if (!value || typeof value !== 'object' || typeof (value as { $bytes?: unknown }).$bytes !== 'string') return value
+  const text = atob((value as { $bytes: string }).$bytes)
+  const bytes = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i)
+  return bytes
+}
+
 // One EventSource carries every push channel; it reconnects on its own.
 let source: EventSource | undefined
 const listeners = new Map<string, Set<(payload: any) => void>>()
@@ -41,7 +50,7 @@ function subscribe(channel: string, listener: (payload: any) => void) {
     const created = new Set<(payload: any) => void>()
     listeners.set(channel, created)
     source.addEventListener(channel, (event) => {
-      const payload = JSON.parse((event as MessageEvent<string>).data) ?? undefined
+      const payload = JSON.parse((event as MessageEvent<string>).data, bytesFromJson) ?? undefined
       for (const fn of created) fn(payload)
     })
     set = created

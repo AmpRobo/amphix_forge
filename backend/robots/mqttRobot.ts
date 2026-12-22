@@ -1,5 +1,13 @@
-import type { CommandResult, RobotCommand, RobotDescriptor, RobotLastState, TelemetryFrame } from '../../shared/ipc'
-import { mergeDescriptor, telemetryToFrame } from './bridgeProtocol'
+import type {
+  CommandResult,
+  ObjectsFrame,
+  PointCloudFrame,
+  RobotCommand,
+  RobotDescriptor,
+  RobotLastState,
+  TelemetryFrame,
+} from '../../shared/ipc'
+import { decodeCloud, mergeDescriptor, parseObjects, telemetryToFrame } from './bridgeProtocol'
 import type { RobotDriver } from './drivers'
 import type { BrokerConnection } from './mqttBroker'
 
@@ -19,6 +27,8 @@ export class MqttRobotDriver implements RobotDriver {
   private silenceTimer: NodeJS.Timeout | null = null
   private firstFrame: ((ok: boolean, message?: string) => void) | null = null
   private telemetryListener: ((frame: TelemetryFrame) => void) | null = null
+  private cloudListener: ((frame: PointCloudFrame) => void) | null = null
+  private objectsListener: ((frame: ObjectsFrame) => void) | null = null
   private descriptorListener: (() => void) | null = null
   private linkLostListener: ((message: string) => void) | null = null
 
@@ -70,6 +80,14 @@ export class MqttRobotDriver implements RobotDriver {
     this.telemetryListener = listener
   }
 
+  onPointCloud(listener: (frame: PointCloudFrame) => void) {
+    this.cloudListener = listener
+  }
+
+  onObjects(listener: (frame: ObjectsFrame) => void) {
+    this.objectsListener = listener
+  }
+
   onDescriptorChanged(listener: () => void) {
     this.descriptorListener = listener
   }
@@ -107,6 +125,20 @@ export class MqttRobotDriver implements RobotDriver {
     if (!this.streaming) return
     this.armSilenceTimer()
     this.telemetryListener?.(frame)
+  }
+
+  /** A `cloud` payload. Telemetry alone keeps the link alive: clouds are optional. */
+  handleCloud(payload: Uint8Array) {
+    if (!this.streaming) return
+    const frame = decodeCloud(this.current.id, payload)
+    if (frame) this.cloudListener?.(frame)
+  }
+
+  /** An `objects` payload; optional like clouds. */
+  handleObjects(payload: Record<string, unknown>) {
+    if (!this.streaming) return
+    const frame = parseObjects(this.current.id, payload)
+    if (frame) this.objectsListener?.(frame)
   }
 
   /** The broker connection dropped (it reconnects by itself; the stream must be restarted). */

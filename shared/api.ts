@@ -17,6 +17,7 @@ export function createAmphixApi({ invoke, subscribe }: Transport): AmphixApi {
     },
     robot: {
       list: () => invoke(IpcChannel.RobotList),
+      statuses: () => invoke(IpcChannel.RobotStatuses),
       connect: (robotId) => invoke(IpcChannel.RobotConnect, robotId),
       disconnect: (robotId) => invoke(IpcChannel.RobotDisconnect, robotId),
       command: (robotId, command) => invoke(IpcChannel.RobotCommand, robotId, command),
@@ -24,6 +25,8 @@ export function createAmphixApi({ invoke, subscribe }: Transport): AmphixApi {
       onListChanged: (listener) => subscribe(IpcChannel.RobotListChanged, listener),
       onStatus: (listener) => subscribe(IpcChannel.RobotStatus, listener),
       onTelemetry: (listener) => subscribe(IpcChannel.TelemetryFrame, listener),
+      onPointCloud: (listener) => subscribe(IpcChannel.PointCloudFrame, listener),
+      onObjects: (listener) => subscribe(IpcChannel.ObjectsFrame, listener),
     },
     broker: {
       list: () => invoke(IpcChannel.BrokerList),
