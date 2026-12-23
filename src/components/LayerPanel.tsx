@@ -5,10 +5,10 @@ import { cx, Switch } from './ui'
 
 /**
  * The 3D view's settings column: a Layer Menu that opens into switches, grouped by stack
- * (perception, routing, planning), that show or hide each layer of the scene.
+ * (robot, perception, routing, planning), that show or hide each layer of the scene.
  */
 
-export type LayerId = 'pointCloud' | 'objects' | 'trajectory'
+export type LayerId = 'robotModel' | 'pointCloud' | 'objects' | 'trajectory'
 export type Layers = Record<LayerId, boolean>
 
 /**
@@ -16,6 +16,7 @@ export type Layers = Record<LayerId, boolean>
  * nothing to draw yet: robots do not send one.
  */
 const LAYER_GROUPS: Array<{ id: string; label: MessageKey; layers: Array<{ id: LayerId; label: MessageKey }> }> = [
+  { id: 'robot', label: 'layers.robot', layers: [{ id: 'robotModel', label: 'layers.robotModel' }] },
   {
     id: 'perception',
     label: 'layers.perception',
@@ -35,7 +36,11 @@ interface ViewSettings {
 }
 
 const STORAGE_KEY = 'amphix.view3d'
-const DEFAULTS: ViewSettings = { panelOpen: true, layerMenuOpen: false, layers: { pointCloud: true, objects: true, trajectory: true } }
+const DEFAULTS: ViewSettings = {
+  panelOpen: true,
+  layerMenuOpen: false,
+  layers: { robotModel: true, pointCloud: true, objects: true, trajectory: true },
+}
 
 function bool(value: unknown, fallback: boolean) {
   return typeof value === 'boolean' ? value : fallback

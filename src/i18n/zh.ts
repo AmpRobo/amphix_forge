@@ -79,6 +79,8 @@ export const zh: Messages = {
   'view3d.showSettings': '显示设置',
   'view3d.hideSettings': '隐藏设置',
   'view3d.layerMenu': '图层菜单',
+  'layers.robot': '机器人',
+  'layers.robotModel': '机器人模型',
   'layers.perception': '感知',
   'layers.routing': '路由',
   'layers.planning': '规划',

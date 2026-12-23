@@ -19,6 +19,7 @@ export const IpcChannel = {
   RobotConnect: 'robot:connect',
   RobotDisconnect: 'robot:disconnect',
   RobotCommand: 'robot:command',
+  RobotModel: 'robot:model',
   RobotDiscover: 'robot:discover',
   BrokerList: 'broker:list',
   BrokerAdd: 'broker:add',
@@ -127,6 +128,11 @@ export interface RobotDescriptor {
   telemetryHz?: number
   /** What `TelemetryFrame.temperature` measures, e.g. `CPU temp`; default: motor temperature. */
   temperatureLabel?: string
+  /**
+   * The robot's 3D model is ready to load (`robot.getModel`); a new value means a new model.
+   * Set after connecting, for robots whose bridge sends one.
+   */
+  modelRev?: string
 }
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error'
@@ -203,6 +209,20 @@ export interface ObjectsFrame {
   /** the robot's base frame name, e.g. `base_link` */
   frame: string
   objects: DetectedObject[]
+}
+
+/** A robot's 3D model: its URDF and the files that uses, for drawing it posed by the joint telemetry. */
+export interface RobotModel {
+  rev: string
+  /** The link at the origin of the 3D view: the frame clouds and objects are in. */
+  frame: string
+  /** URDF text; visuals refer to `files` by URI */
+  urdf: string
+  /**
+   * Meshes (OBJ, STL), materials (MTL) and textures. A file refers to others relative to its own
+   * `uri` (`package://<package>/<path>` or `file:///<path>`, without `.` / `..`).
+   */
+  files: { uri: string; gzip: Uint8Array }[]
 }
 
 export type RobotCommand =
@@ -489,6 +509,8 @@ export interface AmphixApi {
     connect(robotId: string): Promise<RobotStatus>
     disconnect(robotId: string): Promise<RobotStatus>
     command(robotId: string, command: RobotCommand): Promise<CommandResult>
+    /** The 3D model `RobotDescriptor.modelRev` announces; `undefined` when the robot has none. A few MB. */
+    getModel(robotId: string): Promise<RobotModel | undefined>
     /** Broadcast on the LAN for `amphix_forge_bridge` nodes and the brokers they use; resolves after `timeoutMs` (default 1500). */
     discover(timeoutMs?: number): Promise<DiscoveredRobot[]>
     /** The robot list changed (added, removed, or a robot reported new details / presence). */

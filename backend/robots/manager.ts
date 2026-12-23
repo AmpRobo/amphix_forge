@@ -12,6 +12,7 @@ import {
   type RobotCommand,
   type RobotDescriptor,
   type RobotLastState,
+  type RobotModel,
   type RobotStatus,
 } from '../../shared/ipc'
 import { broadcast } from '../events'
@@ -19,6 +20,7 @@ import { createLogger } from '../logger'
 import { DEFAULT_TOPIC_PREFIX, isValidPrefix, normalizeBrokerUrl } from './bridgeProtocol'
 import { discoverBridges } from './discovery'
 import { SimulatedArmDriver, type RobotDriver } from './drivers'
+import { ModelStore } from './modelStore'
 import { BrokerConnection, type BrokerSettings } from './mqttBroker'
 import { MqttRobotDriver } from './mqttRobot'
 import { JOINT_LIMITS } from './simulation'
@@ -29,6 +31,7 @@ const ARM_JOINTS = ['base', 'shoulder', 'elbow', 'wrist_1', 'wrist_2', 'wrist_3'
 const ARM_LIMITS = JOINT_LIMITS.map(([min, max]) => [min, max] as [number, number])
 
 const STORE_FILE = 'brokers.json'
+const MODELS_DIR = 'models'
 
 interface BrokerEntry {
   connection: BrokerConnection
@@ -51,6 +54,7 @@ class RobotManager {
   private status = new Map<string, RobotStatus>()
   private brokers = new Map<string, BrokerEntry>()
   private storePath: string | null = null
+  private models: ModelStore | undefined
   private listTimer: NodeJS.Timeout | null = null
   private brokerTimer: NodeJS.Timeout | null = null
 
@@ -154,6 +158,11 @@ class RobotManager {
     return result
   }
 
+  /** A robot's 3D model; `undefined` when it has none (`descriptor.modelRev` is unset). */
+  async getModel(robotId: string): Promise<RobotModel | undefined> {
+    return this.drivers.get(robotId)?.getModel?.()
+  }
+
   async disconnectAll() {
     await Promise.all([...this.drivers.values()].map((d) => d.disconnect()))
     await Promise.all([...this.brokers.values()].map((b) => b.connection.stop()))
@@ -165,6 +174,7 @@ class RobotManager {
   configure(dataDir: string) {
     if (this.storePath) return
     this.storePath = path.join(dataDir, STORE_FILE)
+    this.models = new ModelStore(path.join(dataDir, MODELS_DIR))
     let saved: unknown[] = []
     try {
       const data = JSON.parse(fs.readFileSync(this.storePath, 'utf8')) as { brokers?: unknown }
@@ -286,6 +296,7 @@ class RobotManager {
             brokerId: settings.id,
           },
           entry.connection,
+          this.models,
         )
         driver.updateInfo(info)
         const early = entry.early.get(robotId)
@@ -311,6 +322,7 @@ class RobotManager {
       telemetry: (robotId, payload) => entry.robots.get(robotId)?.handleTelemetry(payload),
       cloud: (robotId, payload) => entry.robots.get(robotId)?.handleCloud(payload),
       objects: (robotId, payload) => entry.robots.get(robotId)?.handleObjects(payload),
+      modelManifest: (robotId, payload) => void entry.robots.get(robotId)?.handleModelManifest(payload),
     })
     this.brokers.set(settings.id, entry)
     entry.connection.start()

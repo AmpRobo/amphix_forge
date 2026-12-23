@@ -5,11 +5,16 @@ import type {
   RobotCommand,
   RobotDescriptor,
   RobotLastState,
+  RobotModel,
   TelemetryFrame,
 } from '../../shared/ipc'
-import { decodeCloud, mergeDescriptor, parseObjects, telemetryToFrame } from './bridgeProtocol'
+import { createLogger } from '../logger'
+import { decodeCloud, mergeDescriptor, parseModelManifest, parseObjects, telemetryToFrame, type ModelManifest } from './bridgeProtocol'
 import type { RobotDriver } from './drivers'
+import type { ModelStore } from './modelStore'
 import type { BrokerConnection } from './mqttBroker'
+
+const log = createLogger('robot')
 
 /** Connect gives up when no telemetry arrives within this time. */
 const FIRST_FRAME_TIMEOUT_MS = 5000
@@ -31,11 +36,17 @@ export class MqttRobotDriver implements RobotDriver {
   private objectsListener: ((frame: ObjectsFrame) => void) | null = null
   private descriptorListener: (() => void) | null = null
   private linkLostListener: ((message: string) => void) | null = null
+  /** The model `descriptor.modelRev` names: complete in the store. */
+  private model: ModelManifest | undefined
+  /** The model last announced: shown already, or still downloading. */
+  private announced: ModelManifest | undefined
 
   constructor(
     readonly robotId: string,
     descriptor: RobotDescriptor,
     private readonly broker: BrokerConnection,
+    /** Where 3D models go; without it the robot has none. */
+    private readonly models?: ModelStore,
   ) {
     this.current = descriptor
   }
@@ -96,6 +107,10 @@ export class MqttRobotDriver implements RobotDriver {
     this.linkLostListener = listener
   }
 
+  async getModel(): Promise<RobotModel | undefined> {
+    return this.model && this.models?.load(this.model)
+  }
+
   // ------------------------------------------------------------ fed by the manager
 
   updateInfo(info: Record<string, unknown>) {
@@ -141,6 +156,36 @@ export class MqttRobotDriver implements RobotDriver {
     if (frame) this.objectsListener?.(frame)
   }
 
+  /** `model/manifest`: comes on every connect and when the robot's model changes; `undefined` = withdrawn. */
+  async handleModelManifest(payload: Record<string, unknown> | undefined) {
+    if (!this.models) return
+    if (!payload) {
+      this.announced = undefined
+      this.showModel(undefined)
+      return
+    }
+    const manifest = parseModelManifest(payload)
+    if (!manifest) {
+      log.warn(`${this.current.name}: ignoring a malformed 3D model announcement`)
+      return
+    }
+    if (manifest.rev === this.announced?.rev) return
+    this.announced = manifest
+    if (manifest.missing.length > 0) {
+      log.warn(`${this.current.name}: its 3D model lacks ${manifest.missing.length} file(s): ${manifest.missing.slice(0, 5).join(', ')}`)
+    }
+    try {
+      const bytes = await this.models.sync(manifest, (blob) => this.broker.fetchModelBlob(this.robotId, blob))
+      if (this.announced !== manifest) return // replaced meanwhile
+      if (bytes > 0) log.info(`${this.current.name}: 3D model downloaded (${(bytes / 1e6).toFixed(1)} MB)`)
+      this.showModel(manifest)
+    } catch (err) {
+      if (this.announced !== manifest) return
+      this.announced = undefined // the next connect tries again
+      log.warn(`${this.current.name}: no 3D model: ${(err as Error).message}`)
+    }
+  }
+
   /** The broker connection dropped (it reconnects by itself; the stream must be restarted). */
   brokerLost(message: string) {
     this.firstFrame?.(false, message)
@@ -148,6 +193,13 @@ export class MqttRobotDriver implements RobotDriver {
   }
 
   // ------------------------------------------------------------ internals
+
+  private showModel(manifest: ModelManifest | undefined) {
+    this.model = manifest
+    if (this.current.modelRev === manifest?.rev) return
+    this.current = { ...this.current, modelRev: manifest?.rev }
+    this.descriptorListener?.()
+  }
 
   private lose(message: string) {
     if (!this.streaming) return

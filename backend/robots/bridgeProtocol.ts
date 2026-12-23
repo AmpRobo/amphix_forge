@@ -15,6 +15,13 @@
  *   objects     QoS 0             {"t", "frame", "objects": [{"id"?, "label", "confidence", "x", "y", "z",
  *                                 "yaw", "size": [l, w, h], "shape", "speed"?}]}: recognised objects in the
  *                                 robot's base frame, nearest first; only while watched, optional
+ *   model/manifest
+ *               retained, QoS 1   the robot's 3D model: {"v", "rev", "frame", "urdf": <sha256>,
+ *                                 "files": [{"uri", "sha256"}], "blobs": [{"sha256", "size", "gzip", "parts"}],
+ *                                 "missing": [uri]}; optional, published after its blobs
+ *   model/blob/<sha256>/<part>
+ *               retained, QoS 1   URDF, meshes, materials and textures: gzip, cut into `parts` messages,
+ *                                 named by the SHA-256 of the uncompressed bytes
  *   watch       QoS 0             {"client"}: a viewer heartbeat, every WATCH_PERIOD_MS
  *   command     QoS 1             {"id", "reply_to", "command": {"type"}}; never retained
  *   result/<c>  QoS 1             {"id", "ok", "message"?}: reply for client <c>
@@ -67,7 +74,7 @@ export function isValidPrefix(prefix: string): boolean {
   return prefix.length > 0 && prefix.length <= 128 && prefix.split('/').every(isTopicLevel)
 }
 
-export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'cloud' | 'objects' | 'result'
+export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'cloud' | 'objects' | 'model' | 'result'
 
 export function robotTopics(prefix: string, robotId: string) {
   const base = `${prefix}/robots/${robotId}`
@@ -78,6 +85,8 @@ export function robotTopics(prefix: string, robotId: string) {
     telemetry: `${base}/telemetry`,
     cloud: `${base}/cloud`,
     objects: `${base}/objects`,
+    modelManifest: `${base}/model/manifest`,
+    modelBlob: (sha256: string) => `${base}/model/blob/${sha256}`,
     watch: `${base}/watch`,
     command: `${base}/command`,
     result: (clientId: string) => `${base}/result/${clientId}`,
@@ -94,12 +103,13 @@ export function fleetSubscriptions(prefix: string, clientId: string): string[] {
   ]
 }
 
-/** Split `<prefix>/robots/<id>/<kind>[/...]`; `undefined` for anything else. */
-export function parseRobotTopic(prefix: string, topic: string): { robotId: string; kind: RobotTopicKind } | undefined {
+/** Split `<prefix>/robots/<id>/<kind>[/...]`; `undefined` for anything else. `rest`: the levels after `model`. */
+export function parseRobotTopic(prefix: string, topic: string): { robotId: string; kind: RobotTopicKind; rest?: string[] } | undefined {
   const head = `${prefix}/robots/`
   if (!topic.startsWith(head)) return undefined
-  const [robotId, kind] = topic.slice(head.length).split('/')
+  const [robotId, kind, ...rest] = topic.slice(head.length).split('/')
   if (!robotId || !isTopicLevel(robotId)) return undefined
+  if (kind === 'model') return { robotId, kind, rest }
   const kinds: readonly string[] = ['info', 'status', 'state', 'telemetry', 'cloud', 'objects', 'result']
   if (kinds.includes(kind)) {
     return { robotId, kind: kind as RobotTopicKind }
@@ -271,6 +281,67 @@ export function parseObjects(robotId: string, m: Record<string, unknown>): Objec
   if (!Array.isArray(m.objects)) return undefined
   const objects = m.objects.slice(0, MAX_OBJECTS).map(parseObject).filter((o): o is DetectedObject => !!o)
   return { robotId, timestamp: num(m.t) ?? Date.now(), frame: str(m.frame) || 'base_link', objects }
+}
+
+// ------------------------------------------------------------------ 3D model
+
+/** Models past these are refused; the bridge leaves out files beyond the same total. */
+export const MAX_MODEL_BYTES = 256 * 1024 * 1024
+const MAX_MODEL_FILES = 2000
+
+/** One distinct file content of a model, see `model/blob`. */
+export interface ModelBlob {
+  /** of the uncompressed bytes */
+  sha256: string
+  /** uncompressed */
+  size: number
+  /** compressed, all parts together */
+  gzip: number
+  parts: number
+}
+
+export interface ModelManifest {
+  rev: string
+  /** the frame the robot's clouds and objects are in; a link of the URDF */
+  frame: string
+  /** sha256 */
+  urdf: string
+  files: { uri: string; sha256: string }[]
+  blobs: ModelBlob[]
+  /** what the URDF uses but the robot could not send */
+  missing: string[]
+}
+
+/** A `model/manifest` payload; `undefined` when malformed, incomplete or too large. */
+export function parseModelManifest(m: Record<string, unknown>): ModelManifest | undefined {
+  if (m.v !== 1 || !str(m.rev) || !Array.isArray(m.files) || !Array.isArray(m.blobs)) return undefined
+  if (m.files.length > MAX_MODEL_FILES || m.blobs.length > MAX_MODEL_FILES + 1) return undefined
+  const count = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max ? (v as number) : undefined)
+  const blobs = new Map<string, ModelBlob>()
+  let total = 0
+  for (const entry of m.blobs as Record<string, unknown>[]) {
+    const sha256 = str(entry?.sha256)
+    const size = count(entry?.size, MAX_MODEL_BYTES)
+    // Incompressible data grows a little.
+    const gzip = count(entry?.gzip, MAX_MODEL_BYTES + 1024 * 1024)
+    const parts = count(entry?.parts, 100_000)
+    // The hash becomes a file name and a topic level.
+    if (!/^[0-9a-f]{64}$/.test(sha256) || size === undefined || !gzip || !parts || parts > gzip) return undefined
+    total += size
+    blobs.set(sha256, { sha256, size, gzip, parts })
+  }
+  if (total > MAX_MODEL_BYTES) return undefined
+  const files: ModelManifest['files'] = []
+  for (const entry of m.files as Record<string, unknown>[]) {
+    const uri = str(entry?.uri)
+    const sha256 = str(entry?.sha256)
+    if (!uri || !blobs.has(sha256)) return undefined
+    files.push({ uri, sha256 })
+  }
+  const urdf = str(m.urdf)
+  if (!blobs.has(urdf)) return undefined
+  const missing = Array.isArray(m.missing) ? m.missing.filter((u): u is string => typeof u === 'string') : []
+  return { rev: str(m.rev).slice(0, 64), frame: str(m.frame) || 'base_link', urdf, files, blobs: [...blobs.values()], missing }
 }
 
 // ------------------------------------------------------------------ broker URLs

@@ -24,13 +24,18 @@ async function invoke(channel: string, ...args: unknown[]): Promise<any> {
     body: JSON.stringify({ channel, args }),
   })
   if (res.status === 401) throw new RpcError('Not signed in: open the link printed by the AmphiX Forge server.')
-  const body = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string }
+  let body: { result?: unknown; error?: string } = {}
+  try {
+    body = JSON.parse(await res.text(), bytesFromJson)
+  } catch {
+    // Not JSON (e.g. a proxy's error page): the status below tells.
+  }
   if (!res.ok || body.error !== undefined) throw new RpcError(body.error ?? `${res.status} ${res.statusText}`)
   // JSON has no `undefined`; the server sends `null` for "no value".
   return body.result ?? undefined
 }
 
-/** JSON reviver: `{"$bytes": "<base64>"}` from the server (binary fields such as point clouds) -> Uint8Array. */
+/** JSON reviver: `{"$bytes": "<base64>"}` from the server (binary fields: point clouds, robot models) -> Uint8Array. */
 function bytesFromJson(_key: string, value: unknown) {
   if (!value || typeof value !== 'object' || typeof (value as { $bytes?: unknown }).$bytes !== 'string') return value
   const text = atob((value as { $bytes: string }).$bytes)

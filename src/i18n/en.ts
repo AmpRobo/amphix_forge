@@ -81,6 +81,8 @@ export const en = {
   'view3d.showSettings': 'Show settings',
   'view3d.hideSettings': 'Hide settings',
   'view3d.layerMenu': 'Layer Menu',
+  'layers.robot': 'Robot',
+  'layers.robotModel': 'Robot Model',
   'layers.perception': 'Perception',
   'layers.routing': 'Routing',
   'layers.planning': 'Planning',

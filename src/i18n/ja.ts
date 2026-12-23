@@ -79,6 +79,8 @@ export const ja: Messages = {
   'view3d.showSettings': '設定を表示',
   'view3d.hideSettings': '設定を隠す',
   'view3d.layerMenu': 'レイヤーメニュー',
+  'layers.robot': 'ロボット',
+  'layers.robotModel': 'ロボットモデル',
   'layers.perception': '認識',
   'layers.routing': 'ルーティング',
   'layers.planning': 'プランニング',

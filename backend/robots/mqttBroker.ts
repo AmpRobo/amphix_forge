@@ -11,11 +11,14 @@ import {
   parseState,
   parseStatus,
   robotTopics,
+  type ModelBlob,
 } from './bridgeProtocol'
 
 const REQUEST_TIMEOUT_MS = 3000
 const CONNECT_TIMEOUT_MS = 8000
 const RECONNECT_PERIOD_MS = 3000
+/** A model download fails when no further part arrives for this long. */
+const MODEL_PART_TIMEOUT_MS = 60_000
 
 export interface BrokerSettings {
   id: string
@@ -38,11 +41,20 @@ export interface BrokerListener {
   cloud(robotId: string, payload: Buffer): void
   /** `objects` payload of a watched robot (see `parseObjects`). */
   objects(robotId: string, payload: Record<string, unknown>): void
+  /** `model/manifest` of a watched robot (see `parseModelManifest`); `undefined` when it was withdrawn. */
+  modelManifest(robotId: string, payload: Record<string, unknown> | undefined): void
 }
 
 interface Pending {
   resolve(result: CommandResult): void
   timer: NodeJS.Timeout
+}
+
+/** A blob being put together from its parts. */
+interface Download {
+  promise: Promise<Buffer>
+  part(index: number, payload: Buffer): void
+  fail(message: string): void
 }
 
 /**
@@ -56,6 +68,8 @@ export class BrokerConnection {
   private watched = new Set<string>()
   private watchTimer: NodeJS.Timeout | null = null
   private pending = new Map<string, Pending>()
+  /** By blob topic. */
+  private downloads = new Map<string, Download>()
   private state: ConnectionState = 'disconnected'
   private lastError: string | undefined
 
@@ -99,6 +113,7 @@ export class BrokerConnection {
     })
     client.on('reconnect', () => this.setState('connecting', this.lastError))
     client.on('close', () => {
+      this.failDownloads('Connection to the broker lost')
       if (this.state === 'connected') this.setState('connecting', 'Connection to the broker lost; retrying')
     })
     client.on('error', (err) => {
@@ -116,6 +131,7 @@ export class BrokerConnection {
       p.resolve({ ok: false, message: 'Broker removed' })
       this.pending.delete(id)
     }
+    this.failDownloads('Broker removed')
     const client = this.client
     this.client = null
     if (client) await client.endAsync(true).catch(() => {})
@@ -154,12 +170,64 @@ export class BrokerConnection {
     })
   }
 
+  /** Download one file of `robotId`'s 3D model (retained on the broker): its gzip bytes, not verified. */
+  fetchModelBlob(robotId: string, blob: ModelBlob): Promise<Buffer> {
+    const client = this.client
+    if (!client || !this.connected) return Promise.reject(new Error(`Broker ${this.settings.name} is not connected.`))
+    const topic = robotTopics(this.settings.topicPrefix, robotId).modelBlob(blob.sha256)
+    const running = this.downloads.get(topic)
+    if (running) return running.promise
+
+    const { promise, resolve, reject } = Promise.withResolvers<Buffer>()
+    const parts: Buffer[] = []
+    let missing = blob.parts
+    let bytes = 0
+    let timer: NodeJS.Timeout
+    const finish = () => {
+      clearTimeout(timer)
+      this.downloads.delete(topic)
+      // Also while offline: mqtt.js would subscribe to it again on reconnecting.
+      client.unsubscribe(`${topic}/+`)
+    }
+    const fail = (message: string) => {
+      finish()
+      reject(new Error(message))
+    }
+    const arm = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => fail('The robot model on the broker is incomplete (a part did not arrive)'), MODEL_PART_TIMEOUT_MS)
+    }
+    this.downloads.set(topic, {
+      promise,
+      fail,
+      part: (index, payload) => {
+        // An empty payload clears a part: the robot is replacing its model.
+        if (!Number.isInteger(index) || index < 0 || index >= blob.parts || parts[index] || payload.length === 0) return
+        bytes += payload.length
+        if (bytes > blob.gzip) return fail('The robot model on the broker is larger than announced')
+        parts[index] = payload
+        if (--missing > 0) return arm()
+        finish()
+        resolve(Buffer.concat(parts))
+      },
+    })
+    arm()
+    client.subscribe(`${topic}/+`, { qos: 1 }, (err) => {
+      if (err) this.downloads.get(topic)?.fail(`Subscribe failed: ${err.message}`)
+    })
+    return promise
+  }
+
   // ------------------------------------------------------------ internals
+
+  private failDownloads(message: string) {
+    for (const download of [...this.downloads.values()]) download.fail(message)
+  }
 
   /** What a watched robot streams. */
   private streamTopics(robotId: string) {
     const t = robotTopics(this.settings.topicPrefix, robotId)
-    return [t.telemetry, t.cloud, t.objects]
+    return [t.telemetry, t.cloud, t.objects, t.modelManifest]
   }
 
   private handle(topic: string, payload: Buffer, retained: boolean) {
@@ -169,6 +237,17 @@ export class BrokerConnection {
     if (kind === 'cloud') {
       // Binary, not JSON.
       if (!retained && this.watched.has(robotId)) this.listener.cloud(robotId, payload)
+      return
+    }
+    if (kind === 'model') {
+      const [what, sha256, part] = parsed.rest ?? []
+      if (what === 'blob') {
+        this.downloads.get(robotTopics(this.settings.topicPrefix, robotId).modelBlob(sha256))?.part(Number(part), payload)
+      } else if (what === 'manifest' && this.watched.has(robotId)) {
+        // Retained on subscribing, live when the robot's model changes: both count.
+        const manifest = parseJsonObject(payload)
+        if (manifest || payload.length === 0) this.listener.modelManifest(robotId, manifest)
+      }
       return
     }
     if (kind === 'info' && payload.length === 0) {

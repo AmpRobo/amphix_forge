@@ -76,6 +76,7 @@ amphix_forge/
 │       ├── mqttBroker.ts     One MQTT connection per broker: fleet subscriptions, watch, commands
 │       ├── mqttRobot.ts      MqttRobotDriver: a robot announced on a broker
 │       ├── discovery.ts      UDP broadcast scan: which broker each LAN robot uses
+│       ├── modelStore.ts     Disk cache of the robots' 3D models (unit tested)
 │       ├── bridgeProtocol.ts MQTT topic layout and payloads (unit tested)
 │       └── simulation.ts     Pure 6-DOF arm simulation (unit tested)
 ├── electron/                 Desktop host
@@ -91,13 +92,14 @@ amphix_forge/
 ├── shared/
 │   ├── ipc.ts                IPC channel names + payload types (single source of truth)
 │   ├── api.ts                Builds `AmphixApi` on top of a transport (IPC or HTTP)
+│   ├── modelUri.ts           Resolves file references inside a robot's 3D model (unit tested)
 │   └── scriptHeader.ts       Parses `# @option` headers of provision scripts (unit tested)
 ├── src/                      Renderer (React), identical for desktop and web
 │   ├── platform.ts           Installs the web transport when no preload ran; `isWeb`
 │   ├── App.tsx               Shell: sidebar, page switch, status bar
 │   ├── state/robots.tsx      Robot list / status / telemetry context
 │   ├── pages/                Dashboard, Robots, Logs, Provision, Settings
-│   └── components/           UI primitives, joint chart & table, web folder picker
+│   └── components/           UI primitives, joint chart & table, 3D environment, web folder picker
 ├── test/                     Vitest unit tests + Playwright e2e
 ├── build/                    App icons for electron-builder
 ├── scripts/dev-web.mjs       `npm run dev:web`: web server with Vite middleware
@@ -165,15 +167,32 @@ version the MQTT connection and the LAN scan run on the server's machine.
 | `status` (retained, last will) | Online / offline |
 | `state` (retained) | Last known mode / battery, shown in the robot list |
 | `telemetry` + `watch` | Dashboard stream, only while connected |
+| `cloud`, `objects` | 3D environment: point cloud and recognised objects, only while connected |
+| `model/manifest`, `model/blob/<sha256>/<part>` (retained) | 3D environment: the robot's URDF and meshes, downloaded once |
 | `command` → `result/<client>` | Home / Run / Stop / E-STOP and the bridge's reply |
 
 | Dashboard | ROS 2 source (bridge defaults) |
 | --- | --- |
 | Joints, limits | `/control/joint_states` (`sensor_msgs/JointState`), limits from `/robot_description` |
+| Robot in the 3D environment | URDF from `/robot_description` with its visual meshes, posed by the joints above |
 | Battery | `/battery_state` (`sensor_msgs/BatteryState`) |
 | Temperature | `sensor_msgs/Temperature` topic if configured, else the robot's CPU temperature |
 | Mode | `/amphix_forge/mode` (`std_msgs/String`) if published, else tracked from commands |
 | Home / Run / Stop / E-STOP | published on `/amphix_forge/command` (`std_msgs/String`) and `/amphix_forge/estop` (`std_msgs/Bool`) |
+
+### The robot in the 3D environment
+
+A robot is drawn from its own URDF: the app holds no robot models. On **Connect** it reads the
+model's manifest from the broker, downloads the files it does not have yet (a few MB, compressed)
+and checks each against its SHA-256. They are kept in `<data-dir>/models/`, named by content, so
+later connects and robots of the same build need no download. When the URDF or a mesh changes on the
+robot, the new model appears by itself.
+
+`src/components/urdf.ts` builds the model with [urdf-loader](https://github.com/gkjohnson/urdf-loaders)
+(OBJ with MTL and textures, and STL; visuals only) and `UrdfModel.tsx` poses it from the telemetry.
+The pose is what `/control/joint_states` says: if a controller publishes computed joint angles there,
+that is what you see, not measured ones. Joint limits of the URDF are not applied. Robots that send
+no model are drawn as an orange marker. **Settings → Layer Menu → Robot Model** hides the robot.
 
 ## Provision script options
 

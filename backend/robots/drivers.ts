@@ -1,4 +1,4 @@
-import type { CommandResult, ObjectsFrame, PointCloudFrame, RobotCommand, RobotDescriptor, TelemetryFrame } from '../../shared/ipc'
+import type { CommandResult, ObjectsFrame, PointCloudFrame, RobotCommand, RobotDescriptor, RobotModel, TelemetryFrame } from '../../shared/ipc'
 import { decodeCloud, encodeCloud, parseObjects } from './bridgeProtocol'
 import { simulatedCloud, simulatedObjects } from './simScene'
 import { applyCommand, createSimState, stepSimulation, type SimState } from './simulation'
@@ -18,6 +18,8 @@ export interface RobotDriver {
   onPointCloud?(listener: (frame: PointCloudFrame) => void): void
   /** Optional: register the recognised-objects sink. Called once by the RobotManager. */
   onObjects?(listener: (frame: ObjectsFrame) => void): void
+  /** Optional: the 3D model `descriptor.modelRev` names, for robots that send one. */
+  getModel?(): Promise<RobotModel | undefined>
   /** Optional: `descriptor` changed (the robot reported its name or joints). */
   onDescriptorChanged?(listener: () => void): void
   /** Optional: an established link dropped without `disconnect()` being called. */

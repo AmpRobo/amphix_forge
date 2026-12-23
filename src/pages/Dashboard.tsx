@@ -105,7 +105,13 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
       <Card title={t('cloud.title')}>
         {online ? (
           <Suspense fallback={<div className='h-[28rem] rounded-lg border border-ink-800 bg-ink-950' />}>
-            <PointCloudView key={descriptor.id} robotId={descriptor.id} arm={descriptor.transport === 'simulated'} />
+            <PointCloudView
+              key={descriptor.id}
+              robotId={descriptor.id}
+              arm={descriptor.transport === 'simulated'}
+              modelRev={descriptor.modelRev}
+              jointNames={descriptor.jointNames}
+            />
           </Suspense>
         ) : (
           <div className='grid h-52 place-items-center text-sm text-ink-400'>{t('cloud.connect')}</div>

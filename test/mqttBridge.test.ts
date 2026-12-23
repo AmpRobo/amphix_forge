@@ -1,4 +1,9 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import zlib from 'node:zlib'
 import { Aedes } from 'aedes'
 import mqtt, { type MqttClient } from 'mqtt'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -13,6 +18,7 @@ import {
   mergeDescriptor,
   normalizeBrokerUrl,
   parseAnnounce,
+  parseModelManifest,
   parseObjects,
   parseRobotTopic,
   parseState,
@@ -21,6 +27,7 @@ import {
 } from '../backend/robots/bridgeProtocol'
 import { BrokerConnection, describeMqttError, type BrokerListener } from '../backend/robots/mqttBroker'
 import { MqttRobotDriver } from '../backend/robots/mqttRobot'
+import { ModelStore } from '../backend/robots/modelStore'
 
 const PREFIX = 'amphix/v1'
 
@@ -43,6 +50,8 @@ describe('MQTT protocol helpers', () => {
     expect(parseRobotTopic(PREFIX, t.result('c1'))).toEqual({ robotId: 'snake', kind: 'result' })
     expect(parseRobotTopic(PREFIX, t.cloud)).toEqual({ robotId: 'snake', kind: 'cloud' })
     expect(parseRobotTopic(PREFIX, t.objects)).toEqual({ robotId: 'snake', kind: 'objects' })
+    expect(parseRobotTopic(PREFIX, t.modelManifest)).toEqual({ robotId: 'snake', kind: 'model', rest: ['manifest'] })
+    expect(parseRobotTopic(PREFIX, `${t.modelBlob('ab')}/3`)).toEqual({ robotId: 'snake', kind: 'model', rest: ['blob', 'ab', '3'] })
     expect(parseRobotTopic(PREFIX, t.command)).toBeUndefined()
     expect(parseRobotTopic(PREFIX, 'other/robots/snake/info')).toBeUndefined()
     expect(isValidPrefix('amphix/v1')).toBe(true)
@@ -172,6 +181,88 @@ describe('objects payloads', () => {
   })
 })
 
+// ------------------------------------------------------------------ 3D model
+
+/** A model the way the bridge publishes it: manifest + parts by `<sha256>/<part>`. */
+function packModel(rev: string, urdf: string, files: Record<string, string>, partBytes = 16) {
+  const blobs = new Map<string, { sha256: string; size: number; gzip: number; parts: number }>()
+  const parts = new Map<string, Buffer>()
+  const add = (content: string) => {
+    const data = Buffer.from(content)
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    const gzip = zlib.gzipSync(data)
+    const count = Math.ceil(gzip.length / partBytes)
+    for (let i = 0; i < count; i++) parts.set(`${sha256}/${i}`, gzip.subarray(i * partBytes, (i + 1) * partBytes))
+    blobs.set(sha256, { sha256, size: data.length, gzip: gzip.length, parts: count })
+    return sha256
+  }
+  const manifest = {
+    v: 1,
+    rev,
+    frame: 'base_link',
+    urdf: add(urdf),
+    files: Object.entries(files).map(([uri, content]) => ({ uri, sha256: add(content) })),
+    blobs: [...blobs.values()],
+    missing: [],
+  }
+  return { manifest, parts }
+}
+
+const MESH = 'package://bot/meshes/a.stl'
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'amphix-models-'))
+
+describe('3D model', () => {
+  it('parses the manifest and refuses unsafe ones', () => {
+    const { manifest } = packModel('r1', '<robot/>', { [MESH]: 'solid' })
+    expect(parseModelManifest(manifest)).toMatchObject({ rev: 'r1', frame: 'base_link', files: [{ uri: MESH }], missing: [] })
+    const blob = manifest.blobs[0]
+    const bad = [
+      { ...manifest, v: 2 },
+      { ...manifest, rev: '' },
+      { ...manifest, urdf: 'f'.repeat(64) }, // not among the blobs
+      { ...manifest, files: [{ uri: MESH, sha256: 'f'.repeat(64) }] },
+      { ...manifest, blobs: [{ ...blob, sha256: '../../../etc/passwd' }, ...manifest.blobs] },
+      { ...manifest, blobs: [{ ...blob, size: 1e12 }, ...manifest.blobs.slice(1)] },
+      { ...manifest, blobs: [{ ...blob, parts: 0 }, ...manifest.blobs.slice(1)] },
+      { ...manifest, blobs: 'x' },
+    ]
+    for (const m of bad) expect(parseModelManifest(m)).toBeUndefined()
+  })
+
+  it('keeps files on disk, checks them and drops the least recently used', async () => {
+    const dir = tempDir()
+    const store = new ModelStore(dir, 60)
+    const packed = packModel('r1', '<robot/>', { [MESH]: 'solid' }, 1 << 20)
+    const manifest = parseModelManifest(packed.manifest)!
+    const fetched: string[] = []
+    const fetch = async ({ sha256 }: { sha256: string }) => {
+      fetched.push(sha256)
+      return packed.parts.get(`${sha256}/0`)!
+    }
+    expect(await store.sync(manifest, fetch)).toBeGreaterThan(0)
+    expect(fetched).toHaveLength(2)
+    expect(await store.sync(manifest, fetch)).toBe(0) // cached
+    const model = await store.load(manifest)
+    expect(model).toMatchObject({ rev: 'r1', frame: 'base_link', urdf: '<robot/>' })
+    expect(model.files.map((f) => [f.uri, zlib.gunzipSync(f.gzip).toString()])).toEqual([[MESH, 'solid']])
+    expect(Buffer.isBuffer(model.files[0].gzip)).toBe(false)
+
+    // Over the 60 byte budget: the old model's files go, the new one's stay.
+    const next = packModel('r2', '<robot name="2"/>', { [MESH]: 'solid 2' }, 1 << 20)
+    await store.sync(parseModelManifest(next.manifest)!, async ({ sha256 }) => next.parts.get(`${sha256}/0`)!)
+    expect(fs.readdirSync(dir).sort()).toEqual(next.manifest.blobs.map((b) => `${b.sha256}.gz`).sort())
+
+    // Damaged or wrong content never reaches the cache.
+    const other = packModel('r3', '<robot name="3"/>', {}, 1 << 20)
+    const wanted = parseModelManifest(other.manifest)!
+    await expect(store.sync(wanted, async () => Buffer.from('junk'))).rejects.toThrow(/damaged/)
+    await expect(store.sync(wanted, async () => zlib.gzipSync('x'.repeat(wanted.blobs[0].size)))).rejects.toThrow(/checksum/)
+    await expect(store.sync(wanted, async () => zlib.gzipSync('x'.repeat(1e6)))).rejects.toThrow(/damaged/)
+    expect(fs.existsSync(path.join(dir, `${wanted.urdf}.gz`))).toBe(false)
+    fs.rmSync(dir, { recursive: true })
+  })
+})
+
 // ------------------------------------------------------------------ against a real (in-process) broker
 
 interface TestBroker {
@@ -234,7 +325,7 @@ async function startFakeBridge(url: string, robotId = 'snake'): Promise<MqttClie
 }
 
 /** A BrokerConnection wired to one MqttRobotDriver, the way the RobotManager wires them. */
-function connectApp(url: string, password?: string) {
+function connectApp(url: string, password?: string, models?: ModelStore) {
   const states: ConnectionState[] = []
   const messages: (string | undefined)[] = []
   const lastStates: RobotLastState[] = []
@@ -250,7 +341,7 @@ function connectApp(url: string, password?: string) {
       if (!info) return void robots.delete(robotId)
       const existing = robots.get(robotId)
       if (existing) return existing.updateInfo(info)
-      const driver = new MqttRobotDriver(robotId, { ...base, id: `mqtt:b1:${robotId}` }, broker)
+      const driver = new MqttRobotDriver(robotId, { ...base, id: `mqtt:b1:${robotId}` }, broker, models)
       driver.updateInfo(info)
       robots.set(robotId, driver)
     },
@@ -262,6 +353,7 @@ function connectApp(url: string, password?: string) {
     telemetry: (robotId, payload) => robots.get(robotId)?.handleTelemetry(payload),
     cloud: (robotId, payload) => robots.get(robotId)?.handleCloud(payload),
     objects: (robotId, payload) => robots.get(robotId)?.handleObjects(payload),
+    modelManifest: (robotId, payload) => void robots.get(robotId)?.handleModelManifest(payload),
   }
   broker = new BrokerConnection(
     { id: 'b1', name: 'test', url, topicPrefix: PREFIX, username: password ? 'forge' : undefined, password },
@@ -315,6 +407,53 @@ describe('MQTT link (app <-> broker <-> bridge)', () => {
     const seen = [clouds.length, objects.length]
     await new Promise((r) => setTimeout(r, 200))
     expect([clouds.length, objects.length]).toEqual(seen)
+  })
+
+  it('downloads the 3D model once, follows changes and survives a broken one', async () => {
+    const tb = await startBroker()
+    cleanups.push(() => tb.close())
+    const bridge = await startFakeBridge(tb.url)
+    cleanups.push(() => bridge.endAsync(true))
+    const t = robotTopics(PREFIX, 'snake')
+    const retain = { qos: 1, retain: true } as const
+    const publish = async ({ manifest, parts }: ReturnType<typeof packModel>) => {
+      for (const [key, data] of parts) await bridge.publishAsync(t.modelBlob(key), data, retain)
+      await bridge.publishAsync(t.modelManifest, JSON.stringify(manifest), retain)
+    }
+    await publish(packModel('r1', '<robot name="snake"/>', { [MESH]: 'solid '.repeat(50) }))
+
+    const dir = tempDir()
+    cleanups.push(() => fs.rmSync(dir, { recursive: true }))
+    const app = connectApp(tb.url, undefined, new ModelStore(dir))
+    cleanups.push(() => app.broker.stop())
+    await expect.poll(() => app.robots.get('snake')?.descriptor.online, { timeout: 3000 }).toBe(true)
+    const robot = app.robots.get('snake')!
+    expect(robot.descriptor.modelRev).toBeUndefined() // only downloaded for a robot someone looks at
+    expect(await robot.getModel()).toBeUndefined()
+
+    await robot.connect()
+    await expect.poll(() => robot.descriptor.modelRev, { timeout: 3000 }).toBe('r1')
+    const model = (await robot.getModel())!
+    expect(model.urdf).toBe('<robot name="snake"/>')
+    expect(zlib.gunzipSync(model.files[0].gzip).toString()).toBe('solid '.repeat(50))
+
+    // Changed while connected.
+    await publish(packModel('r2', '<robot name="snake2"/>', { [MESH]: 'solid 2' }))
+    await expect.poll(() => robot.descriptor.modelRev, { timeout: 3000 }).toBe('r2')
+    expect((await robot.getModel())!.urdf).toBe('<robot name="snake2"/>')
+
+    // A model that does not match its checksums is refused; the last good one stays.
+    const broken = packModel('r3', '<robot name="snake3"/>', {}, 1 << 20)
+    for (const key of broken.parts.keys()) broken.parts.set(key, zlib.gzipSync('<robot name="other3"/>'))
+    broken.manifest.blobs[0].gzip = [...broken.parts.values()][0].length
+    await publish(broken)
+    await new Promise((r) => setTimeout(r, 200))
+    expect(robot.descriptor.modelRev).toBe('r2')
+
+    // Withdrawn.
+    await bridge.publishAsync(t.modelManifest, '', retain)
+    await expect.poll(() => robot.descriptor.modelRev, { timeout: 3000 }).toBeUndefined()
+    expect(await robot.getModel()).toBeUndefined()
   })
 
   it('reports the bridge dropping off through its last will', async () => {

@@ -6,7 +6,9 @@
 #   1. OS packages  - compiler toolchain (for native npm modules), Electron runtime
 #                     libraries, Xvfb (headless e2e), packaging tools (deb/AppImage)
 #   2. Node.js      - via nvm, version pinned in .nvmrc (skipped if a matching Node exists)
-#   3. npm deps     - from package-lock.json, plus the Electron binary
+#   3. npm deps     - from package-lock.json, plus the Electron binary. Includes the 3D
+#                     environment's libraries: three, @react-three/fiber, @react-three/drei
+#                     and urdf-loader (draws a robot from the URDF and meshes it sends)
 #   4. Linux checks - Chromium sandbox (AppArmor), AppImage FUSE runtime,
 #                     Intel iGPU VA-API (hardware video) driver
 #   5. Verification - typecheck + unit tests
@@ -21,6 +23,10 @@ NVM_VERSION="v0.41.0"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NODE_VERSION="$(tr -d '[:space:]' < "$ROOT/.nvmrc" 2>/dev/null || echo 22)"
 NODE_MAJOR="${NODE_VERSION%%.*}"
+
+# What the Robots page's 3D environment needs. npm installs them with everything else (versions:
+# package.json / package-lock.json); listed here so that an outdated node_modules is noticed.
+VIEW3D_PKGS=(three @react-three/fiber @react-three/drei urdf-loader)
 
 SKIP_SYSTEM=0
 SKIP_NODE=0
@@ -266,6 +272,23 @@ if [[ $SKIP_NPM -eq 0 ]]; then
   ok "Electron $(node -p "require('./node_modules/electron/package.json').version")"
 else
   step "Skipping npm dependencies (--skip-npm)"
+fi
+
+step "Checking the 3D environment's libraries"
+missing_3d=()
+for pkg in "${VIEW3D_PKGS[@]}"; do
+  if [[ -f "node_modules/$pkg/package.json" ]]; then
+    ok "$pkg $(node -p "require('./node_modules/$pkg/package.json').version")"
+  else
+    missing_3d+=("$pkg")
+  fi
+done
+if [[ ${#missing_3d[@]} -gt 0 ]]; then
+  if [[ $SKIP_NPM -eq 1 ]]; then
+    warn "Not installed: ${missing_3d[*]}. Run 'npm ci', or this script without --skip-npm."
+  else
+    die "npm did not install: ${missing_3d[*]}. Is package-lock.json up to date with package.json?"
+  fi
 fi
 
 # ------------------------------------------------------------------ 4. Chromium sandbox (Ubuntu 23.10+)

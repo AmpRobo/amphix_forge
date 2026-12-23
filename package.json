@@ -46,6 +46,7 @@
     "tailwindcss": "^4.3.0",
     "three": "^0.188.0",
     "typescript": "^7.0.2",
+    "urdf-loader": "^0.13.1",
     "vite": "^8.0.16",
     "vite-plugin-electron": "^1.0.1",
     "vite-plugin-electron-renderer": "^1.0.0",

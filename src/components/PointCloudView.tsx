@@ -9,11 +9,13 @@ import { ArmModel } from '@/components/ArmModel'
 import { ObjectBoxes, ObjectList, useObjects } from '@/components/DetectedObjects'
 import { LayerPanel, ShowSettingsButton, useViewSettings, type Layers } from '@/components/LayerPanel'
 import { Button } from '@/components/ui'
+import { UrdfModel } from '@/components/UrdfModel'
 import { useI18n } from '@/i18n'
 
 /**
  * Live 3D view of a connected robot's surroundings: the point cloud it streams
- * (`robot.onPointCloud`), drawn around the robot at the origin with range rings every metre,
+ * (`robot.onPointCloud`), drawn around the robot at the origin (its own 3D model when it sends one,
+ * see `UrdfModel`, else a marker) with range rings every metre,
  * the objects it recognises (`robot.onObjects`) as labelled boxes, and a table of those objects.
  * A settings column on the left shows and hides those layers.
  *
@@ -179,7 +181,7 @@ function Cloud({
   )
 }
 
-/** The robot at the origin, nose along +x (forward). */
+/** A robot without a 3D model, at the origin, nose along +x (forward). */
 function RobotMarker() {
   return (
     <group>
@@ -246,8 +248,16 @@ function useStatsSnapshot(stats: RefObject<CloudStats>) {
   return snapshot
 }
 
-/** `arm`: also draw the simulated arm's virtual twin, posed by its telemetry. */
-export default function PointCloudView({ robotId, arm = false }: { robotId: string; arm?: boolean }) {
+interface RobotProps {
+  robotId: string
+  /** Draw the simulated arm's virtual twin, posed by its telemetry. */
+  arm?: boolean
+  /** `descriptor.modelRev`: draw the robot's own 3D model, posed by its telemetry. */
+  modelRev?: string
+  jointNames: string[]
+}
+
+export default function PointCloudView({ robotId, arm = false, modelRev, jointNames }: RobotProps) {
   const { t } = useI18n()
   const { objects, received } = useObjects(robotId)
   const [selected, setSelected] = useState<string>()
@@ -279,6 +289,8 @@ export default function PointCloudView({ robotId, arm = false }: { robotId: stri
             <Viewer
               robotId={robotId}
               arm={arm}
+              modelRev={modelRev}
+              jointNames={jointNames}
               layers={view.layers}
               objects={objects}
               selected={selected}
@@ -306,14 +318,14 @@ export default function PointCloudView({ robotId, arm = false }: { robotId: stri
 function Viewer({
   robotId,
   arm,
+  modelRev,
+  jointNames,
   layers,
   objects,
   selected,
   onSelect,
   onShowSettings,
-}: {
-  robotId: string
-  arm: boolean
+}: RobotProps & {
   layers: Layers
   objects: DetectedObject[]
   selected?: string
@@ -338,16 +350,20 @@ function Viewer({
       >
         <color attach='background' args={['#0b0f14']} />
         <RangeRings range={range} />
-        {arm ? (
-          <>
-            <ambientLight intensity={0.6} />
-            <directionalLight position={[-3, 6, -2]} intensity={2.2} />
-            <directionalLight position={[4, 3, 3]} intensity={0.6} />
-            <ArmModel robotId={robotId} />
-          </>
-        ) : (
-          <RobotMarker />
-        )}
+        <group visible={layers.robotModel}>
+          {arm ? (
+            <>
+              <ambientLight intensity={0.6} />
+              <directionalLight position={[-3, 6, -2]} intensity={2.2} />
+              <directionalLight position={[4, 3, 3]} intensity={0.6} />
+              <ArmModel robotId={robotId} />
+            </>
+          ) : modelRev ? (
+            <UrdfModel robotId={robotId} rev={modelRev} jointNames={jointNames} rotation={ROBOT_TO_SCENE} fallback={<RobotMarker />} />
+          ) : (
+            <RobotMarker />
+          )}
+        </group>
         <Cloud robotId={robotId} stats={stats} onRange={setRange} visible={layers.pointCloud} />
         {/* Unmounted rather than hidden: the boxes' labels are HTML, which `visible` would not hide. */}
         {layers.objects && (

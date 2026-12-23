@@ -154,7 +154,7 @@ function readCookie(req: http.IncomingMessage, name: string): string | undefined
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown) {
-  const data = JSON.stringify(body)
+  const data = JSON.stringify(body, bytesToJson)
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(data)
 }
@@ -223,7 +223,7 @@ async function serveStatic(root: string, pathname: string, res: http.ServerRespo
 // ---------------------------------------------------------------- server
 
 /**
- * JSON replacer for push payloads: SSE carries text, so binary fields (point clouds) travel as
+ * JSON replacer: replies and SSE carry text, so binary fields (point clouds, robot models) travel as
  * `{"$bytes": "<base64>"}`; `src/platform.ts` turns them back into a `Uint8Array`.
  */
 function bytesToJson(this: unknown, key: string, value: unknown) {
