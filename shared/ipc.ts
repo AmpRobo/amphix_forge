@@ -20,6 +20,8 @@ export const IpcChannel = {
   RobotDisconnect: 'robot:disconnect',
   RobotCommand: 'robot:command',
   RobotModel: 'robot:model',
+  RobotImageTopics: 'robot:image-topics',
+  RobotWatchImage: 'robot:watch-image',
   RobotDiscover: 'robot:discover',
   BrokerList: 'broker:list',
   BrokerAdd: 'broker:add',
@@ -47,6 +49,7 @@ export const IpcChannel = {
   TelemetryFrame: 'telemetry:frame',
   PointCloudFrame: 'robot:point-cloud',
   ObjectsFrame: 'robot:objects',
+  ImageFrame: 'robot:image',
   LogEntry: 'log:entry',
   ProvisionOutput: 'provision:output',
   ProvisionExit: 'provision:exit',
@@ -69,6 +72,7 @@ export const PUSH_CHANNELS: readonly IpcChannelName[] = [
   IpcChannel.TelemetryFrame,
   IpcChannel.PointCloudFrame,
   IpcChannel.ObjectsFrame,
+  IpcChannel.ImageFrame,
   IpcChannel.LogEntry,
   IpcChannel.ProvisionOutput,
   IpcChannel.ProvisionExit,
@@ -210,6 +214,44 @@ export interface ObjectsFrame {
   frame: string
   objects: DetectedObject[]
 }
+
+/** A ROS topic with images a robot can send: cameras, depth, debug pictures, ... */
+export interface ImageTopic {
+  /** e.g. `/camera/camera/color/image_raw` */
+  topic: string
+  /** `sensor_msgs/Image` or `sensor_msgs/CompressedImage` */
+  type: 'raw' | 'compressed'
+}
+
+export interface ImageTopicsResult {
+  ok: boolean
+  /** The image topics somebody publishes right now, by name. */
+  topics: ImageTopic[]
+  message?: string
+  /** The robot's bridge is too old to send images. */
+  unsupported?: boolean
+}
+
+/** A picture from an image topic somebody watches (`robot.watchImage`). */
+export interface ImageFrame {
+  robotId: string
+  topic: string
+  /** when the robot received the image, ms since epoch (robot clock) */
+  timestamp: number
+  /** Size of the ROS image, which may have been scaled down for sending; 0 = that of the picture. */
+  width: number
+  height: number
+  /** Encoding of the ROS image, e.g. `rgb8`, `16UC1`; for compressed topics their format */
+  encoding: string
+  mime: 'image/jpeg' | 'image/png'
+  /** The picture as a file; empty when there is an `error`. */
+  data: Uint8Array
+  /** Why the robot cannot show this topic. */
+  error?: string
+}
+
+/** How often a viewer repeats `robot.watchImage`; it counts for 3x this. */
+export const IMAGE_WATCH_PERIOD_MS = 2000
 
 /** A robot's 3D model: its URDF and the files that uses, for drawing it posed by the joint telemetry. */
 export interface RobotModel {
@@ -511,6 +553,14 @@ export interface AmphixApi {
     command(robotId: string, command: RobotCommand): Promise<CommandResult>
     /** The 3D model `RobotDescriptor.modelRev` announces; `undefined` when the robot has none. A few MB. */
     getModel(robotId: string): Promise<RobotModel | undefined>
+    /** Ask a connected robot which image topics it has right now. */
+    imageTopics(robotId: string): Promise<ImageTopicsResult>
+    /**
+     * `viewerId` (any string of the caller's own) shows this image topic of a robot, or none:
+     * its frames then come through `onImage`. Repeat every `IMAGE_WATCH_PERIOD_MS`: a viewer that
+     * falls silent is forgotten, and a topic without viewers is not sent.
+     */
+    watchImage(viewerId: string, robotId: string, topic?: string): Promise<void>
     /** Broadcast on the LAN for `amphix_forge_bridge` nodes and the brokers they use; resolves after `timeoutMs` (default 1500). */
     discover(timeoutMs?: number): Promise<DiscoveredRobot[]>
     /** The robot list changed (added, removed, or a robot reported new details / presence). */
@@ -519,6 +569,8 @@ export interface AmphixApi {
     onTelemetry(listener: (frame: TelemetryFrame) => void): Unsubscribe
     onPointCloud(listener: (frame: PointCloudFrame) => void): Unsubscribe
     onObjects(listener: (frame: ObjectsFrame) => void): Unsubscribe
+    /** Frames of every watched image topic, those of other viewers included. */
+    onImage(listener: (frame: ImageFrame) => void): Unsubscribe
   }
   /** MQTT brokers; robots announced on them join the robot list by themselves. */
   broker: {

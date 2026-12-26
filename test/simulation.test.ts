@@ -6,7 +6,8 @@ import {
   createSimState,
   stepSimulation,
 } from '../backend/robots/simulation'
-import { decodeCloud, encodeCloud, parseObjects } from '../backend/robots/bridgeProtocol'
+import { decodeCloud, decodeImage, encodeCloud, encodeImage, isRosTopic, parseObjects } from '../backend/robots/bridgeProtocol'
+import { SIM_IMAGE_TOPICS, simulatedImage } from '../backend/robots/simCamera'
 import { SIM_CLOUD_RANGE_M, SIM_CLOUD_SCALE, WALK_RADIUS_M, simulatedCloud, simulatedObjects, walkerPosition } from '../backend/robots/simScene'
 
 function run(state: ReturnType<typeof createSimState>, seconds: number, dt = 0.05) {
@@ -95,6 +96,21 @@ describe('simulated 3D sensor', () => {
     // The walker's upper body shows where it is now and is gone from where it was.
     expect(near(at5, simulatedCloud(5_000).xyz)).toBeGreaterThan(50)
     expect(near(at0, simulatedCloud(5_000).xyz)).toBe(0)
+  })
+})
+
+describe('simulated cameras', () => {
+  it('sends moving pictures for its topics only', () => {
+    for (const topic of SIM_IMAGE_TOPICS) {
+      expect(isRosTopic(topic)).toBe(true)
+      const at = (ms: number) => decodeImage('sim', topic, encodeImage(simulatedImage(topic, ms)!))!
+      const frame = at(1_000)
+      expect(frame).toMatchObject({ topic, timestamp: 1_000, mime: 'image/png', width: 320, height: 240 })
+      expect(Buffer.from(frame.data.subarray(1, 4)).toString()).toBe('PNG')
+      expect(Buffer.compare(frame.data, at(1_000).data)).toBe(0)
+      expect(Buffer.compare(frame.data, at(1_500).data)).not.toBe(0)
+    }
+    expect(simulatedImage('/other', 0)).toBeUndefined()
   })
 })
 

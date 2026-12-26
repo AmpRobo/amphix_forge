@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import mqtt, { type IClientOptions, type MqttClient } from 'mqtt'
-import type { CommandResult, ConnectionState, RobotCommand, RobotLastState } from '../../shared/ipc'
+import type { CommandResult, ConnectionState, ImageTopicsResult, RobotCommand, RobotLastState } from '../../shared/ipc'
 import {
   WATCH_PERIOD_MS,
   commandPayload,
   fleetSubscriptions,
   newClientId,
+  parseImageTopics,
   parseJsonObject,
   parseRobotTopic,
   parseState,
@@ -41,12 +42,19 @@ export interface BrokerListener {
   cloud(robotId: string, payload: Buffer): void
   /** `objects` payload of a watched robot (see `parseObjects`). */
   objects(robotId: string, payload: Record<string, unknown>): void
+  /** Binary `image` payload of a topic asked for with `watchImages` (see `decodeImage`). */
+  image(robotId: string, rosTopic: string, payload: Buffer): void
   /** `model/manifest` of a watched robot (see `parseModelManifest`); `undefined` when it was withdrawn. */
   modelManifest(robotId: string, payload: Record<string, unknown> | undefined): void
 }
 
+/** The bridge's answer; `payload` is all of it, absent when none came. */
+interface Reply extends CommandResult {
+  payload?: Record<string, unknown>
+}
+
 interface Pending {
-  resolve(result: CommandResult): void
+  resolve(reply: Reply): void
   timer: NodeJS.Timeout
 }
 
@@ -66,6 +74,8 @@ export class BrokerConnection {
   readonly clientId = newClientId()
   private client: MqttClient | null = null
   private watched = new Set<string>()
+  /** ROS image topics wanted from watched robots. */
+  private images = new Map<string, readonly string[]>()
   private watchTimer: NodeJS.Timeout | null = null
   private pending = new Map<string, Pending>()
   /** By blob topic. */
@@ -125,6 +135,7 @@ export class BrokerConnection {
 
   async stop() {
     this.watched.clear()
+    this.images.clear()
     this.updateWatchTimer()
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer)
@@ -150,11 +161,40 @@ export class BrokerConnection {
   unwatch(robotId: string) {
     if (!this.watched.delete(robotId)) return
     this.client?.unsubscribe(this.streamTopics(robotId))
+    this.images.delete(robotId)
     this.updateWatchTimer()
   }
 
+  /** The ROS image topics a watched robot shall send from now on, instead of those before. */
+  watchImages(robotId: string, rosTopics: readonly string[]) {
+    if (!this.watched.has(robotId)) return
+    const before = this.images.get(robotId) ?? []
+    const added = rosTopics.filter((topic) => !before.includes(topic))
+    const removed = before.filter((topic) => !rosTopics.includes(topic))
+    if (added.length === 0 && removed.length === 0) return
+    this.images.set(robotId, rosTopics)
+    const { image } = robotTopics(this.settings.topicPrefix, robotId)
+    if (removed.length > 0) this.client?.unsubscribe(removed.map(image))
+    if (added.length > 0) this.client?.subscribe(added.map(image), { qos: 0 })
+    this.sendWatch(robotId)
+  }
+
   /** Publish a command and wait for the bridge's result. */
-  request(robotId: string, command: RobotCommand): Promise<CommandResult> {
+  async request(robotId: string, command: RobotCommand): Promise<CommandResult> {
+    const { ok, message } = await this.send(robotId, command.type)
+    return ok ? { ok } : { ok, message }
+  }
+
+  /** Ask the bridge for the robot's image topics. */
+  async listImages(robotId: string): Promise<ImageTopicsResult> {
+    const { ok, message, payload } = await this.send(robotId, 'list_images')
+    if (ok) return { ok, topics: parseImageTopics(payload ?? {}) }
+    // How bridges from before there were images turn the request down.
+    const unsupported = !!payload && /^Unknown command/.test(message ?? '')
+    return { ok, topics: [], message, ...(unsupported ? { unsupported } : {}) }
+  }
+
+  private send(robotId: string, type: string): Promise<Reply> {
     const client = this.client
     if (!client || !this.connected) return Promise.resolve({ ok: false, message: `Broker ${this.settings.name} is not connected.` })
     const topics = robotTopics(this.settings.topicPrefix, robotId)
@@ -166,7 +206,7 @@ export class BrokerConnection {
       }, REQUEST_TIMEOUT_MS)
       this.pending.set(id, { resolve, timer })
       // Never retained: a retained command would run again whenever the bridge reconnects.
-      client.publish(topics.command, commandPayload(id, topics.result(this.clientId), command.type), { qos: 1, retain: false })
+      client.publish(topics.command, commandPayload(id, topics.result(this.clientId), type), { qos: 1, retain: false })
     })
   }
 
@@ -227,7 +267,7 @@ export class BrokerConnection {
   /** What a watched robot streams. */
   private streamTopics(robotId: string) {
     const t = robotTopics(this.settings.topicPrefix, robotId)
-    return [t.telemetry, t.cloud, t.objects, t.modelManifest]
+    return [t.telemetry, t.cloud, t.objects, t.modelManifest, ...(this.images.get(robotId) ?? []).map(t.image)]
   }
 
   private handle(topic: string, payload: Buffer, retained: boolean) {
@@ -237,6 +277,11 @@ export class BrokerConnection {
     if (kind === 'cloud') {
       // Binary, not JSON.
       if (!retained && this.watched.has(robotId)) this.listener.cloud(robotId, payload)
+      return
+    }
+    if (kind === 'image') {
+      const rosTopic = `/${(parsed.rest ?? []).join('/')}`
+      if (!retained && this.images.get(robotId)?.includes(rosTopic)) this.listener.image(robotId, rosTopic, payload)
       return
     }
     if (kind === 'model') {
@@ -282,8 +327,8 @@ export class BrokerConnection {
         clearTimeout(pending.timer)
         pending.resolve(
           message.ok === true
-            ? { ok: true }
-            : { ok: false, message: typeof message.message === 'string' ? message.message : 'Command rejected' },
+            ? { ok: true, payload: message }
+            : { ok: false, message: typeof message.message === 'string' ? message.message : 'Command rejected', payload: message },
         )
         break
       }
@@ -293,8 +338,8 @@ export class BrokerConnection {
   private sendWatch(only?: string) {
     const client = this.client
     if (!client || !this.connected) return
-    const payload = JSON.stringify({ client: this.clientId })
     for (const robotId of only ? [only] : this.watched) {
+      const payload = JSON.stringify({ client: this.clientId, images: this.images.get(robotId) ?? [] })
       client.publish(robotTopics(this.settings.topicPrefix, robotId).watch, payload, { qos: 0, retain: false })
     }
   }

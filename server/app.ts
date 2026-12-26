@@ -34,6 +34,8 @@ const COOKIE_MAX_AGE_S = 30 * 24 * 3600
 const MAX_BODY_BYTES = 1024 * 1024
 /** Drop an SSE client that has fallen this far behind instead of buffering forever. */
 const MAX_SSE_BACKLOG_BYTES = 4 * 1024 * 1024
+/** A client this far behind misses camera images: on a slow link they would only get older. */
+const MAX_SSE_IMAGE_BACKLOG_BYTES = 64 * 1024
 const SSE_HEARTBEAT_MS = 20_000
 
 export interface ServerOptions {
@@ -249,7 +251,7 @@ export async function startServer(opts: ServerOptions): Promise<http.Server> {
         log.warn('Dropping a slow event-stream client')
         clients.delete(res)
         res.destroy()
-      } else {
+      } else if (channel !== IpcChannel.ImageFrame || res.writableLength <= MAX_SSE_IMAGE_BACKLOG_BYTES) {
         res.write(frame)
       }
     }

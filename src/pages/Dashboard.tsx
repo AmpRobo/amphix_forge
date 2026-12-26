@@ -118,7 +118,7 @@ export function Dashboard({ onOpenRobots }: { onOpenRobots: () => void }) {
         )}
       </Card>
 
-      <VideoPanel key={descriptor.id} robotId={descriptor.id} robotName={descriptor.name} />
+      <VideoPanel key={descriptor.id} robotId={descriptor.id} online={online} />
 
       <div className='grid gap-4 xl:grid-cols-[1.4fr_1fr]'>
         <Card title={t('dashboard.jointTrajectories')}>

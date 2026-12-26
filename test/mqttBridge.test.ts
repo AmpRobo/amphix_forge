@@ -7,17 +7,21 @@ import zlib from 'node:zlib'
 import { Aedes } from 'aedes'
 import mqtt, { type MqttClient } from 'mqtt'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ConnectionState, ObjectsFrame, PointCloudFrame, RobotDescriptor, RobotLastState, TelemetryFrame } from '../shared/ipc'
+import type { ConnectionState, ImageFrame, ObjectsFrame, PointCloudFrame, RobotDescriptor, RobotLastState, TelemetryFrame } from '../shared/ipc'
 import {
   CLOUD_HEADER_BYTES,
   broadcastAddresses,
   decodeCloud,
+  decodeImage,
   dedupeDiscovered,
   encodeCloud,
+  encodeImage,
+  isRosTopic,
   isValidPrefix,
   mergeDescriptor,
   normalizeBrokerUrl,
   parseAnnounce,
+  parseImageTopics,
   parseModelManifest,
   parseObjects,
   parseRobotTopic,
@@ -52,11 +56,43 @@ describe('MQTT protocol helpers', () => {
     expect(parseRobotTopic(PREFIX, t.objects)).toEqual({ robotId: 'snake', kind: 'objects' })
     expect(parseRobotTopic(PREFIX, t.modelManifest)).toEqual({ robotId: 'snake', kind: 'model', rest: ['manifest'] })
     expect(parseRobotTopic(PREFIX, `${t.modelBlob('ab')}/3`)).toEqual({ robotId: 'snake', kind: 'model', rest: ['blob', 'ab', '3'] })
+    expect(t.image('/cam/image_raw')).toBe('amphix/v1/robots/snake/image/cam/image_raw')
+    expect(parseRobotTopic(PREFIX, t.image('/cam/image_raw'))).toEqual({ robotId: 'snake', kind: 'image', rest: ['cam', 'image_raw'] })
     expect(parseRobotTopic(PREFIX, t.command)).toBeUndefined()
     expect(parseRobotTopic(PREFIX, 'other/robots/snake/info')).toBeUndefined()
     expect(isValidPrefix('amphix/v1')).toBe(true)
     expect(isValidPrefix('a/+/b')).toBe(false)
     expect(isValidPrefix('')).toBe(false)
+  })
+
+  it('decodes images and refuses malformed ones', () => {
+    const image = { t: 1234, format: 'image/jpeg', width: 640, height: 480, encoding: 'rgb8', data: Uint8Array.of(1, 2, 3) } as const
+    const payload = encodeImage(image)
+    // The layout the bridge writes (test_protocol.cpp, EncodeImage).
+    expect(Buffer.from(payload.subarray(0, 8)).toString('latin1')).toBe('AXIM\x01\x01\x04\x00')
+    expect(Buffer.from(payload.subarray(24)).toString('latin1')).toBe('rgb8\x01\x02\x03')
+    // MQTT payloads can sit anywhere in a pooled buffer; the frame must not share it.
+    const pooled = Buffer.concat([Buffer.alloc(5), payload]).subarray(5)
+    const frame = decodeImage('r', '/cam', pooled)!
+    expect(frame).toEqual({ robotId: 'r', topic: '/cam', timestamp: 1234, width: 640, height: 480, encoding: 'rgb8', mime: 'image/jpeg', data: Uint8Array.of(1, 2, 3) })
+    expect(frame.data.buffer.byteLength).toBe(3)
+
+    const error = decodeImage('r', '/cam', encodeImage({ ...image, format: 'error', data: new TextEncoder().encode('no — 不行') }))
+    expect(error).toMatchObject({ error: 'no — 不行', encoding: 'rgb8' })
+    expect(error!.data).toHaveLength(0)
+
+    const changed = (at: number, value: number) => Uint8Array.from(payload, (b, i) => (i === at ? value : b))
+    for (const bad of [new Uint8Array(), payload.subarray(0, 20), changed(0, 0), changed(4, 9), changed(5, 7), changed(7, 1)]) {
+      expect(decodeImage('r', '/cam', bad)).toBeUndefined()
+    }
+  })
+
+  it('accepts only image topics that are safe to subscribe to', () => {
+    for (const ok of ['/a', '/camera/camera/color/image_raw']) expect(isRosTopic(ok)).toBe(true)
+    for (const bad of ['', '/', 'a', '/a/', '//a', '/a/#', '/+/a', '/a b', `/${'a'.repeat(300)}`, undefined, 3]) expect(isRosTopic(bad)).toBe(false)
+    const topics = [{ topic: '/a', type: 'raw' }, { topic: '/a/compressed', type: 'compressed' }]
+    expect(parseImageTopics({ topics: [...topics, { topic: '/#' }, null, 'x', {}] })).toEqual(topics)
+    expect(parseImageTopics({})).toEqual([])
   })
 
   it('normalises broker URLs', () => {
@@ -288,8 +324,8 @@ async function startBroker(password?: string): Promise<TestBroker> {
   }
 }
 
-/** Stand-in for amphix_forge_bridge: same topics, streams only while watched. */
-async function startFakeBridge(url: string, robotId = 'snake'): Promise<MqttClient & { kill(): void }> {
+/** Stand-in for amphix_forge_bridge: same topics, streams only while watched. `old`: from before there were images. */
+async function startFakeBridge(url: string, robotId = 'snake', old = false): Promise<MqttClient & { kill(): void; images(): string[] }> {
   const t = robotTopics(PREFIX, robotId)
   const client = await mqtt.connectAsync(url, {
     clientId: `bridge-${robotId}`,
@@ -299,8 +335,13 @@ async function startFakeBridge(url: string, robotId = 'snake'): Promise<MqttClie
   let watchedUntil = 0
   let mode = 'idle'
   let n = 0
+  let images: string[] = []
   const timer = setInterval(() => {
     if (Date.now() < watchedUntil) {
+      for (const topic of images) {
+        const data = new TextEncoder().encode(topic)
+        client.publish(t.image(topic), Buffer.from(encodeImage({ t: Date.now(), format: 'image/jpeg', width: 4, height: 2, encoding: 'rgb8', data })), { qos: 1 })
+      }
       client.publish(t.telemetry, JSON.stringify({ t: Date.now(), joints: [n++, null], battery: 80, temperature: null, mode }))
       client.publish(t.cloud, Buffer.from(encodeCloud({ t: Date.now(), scale: 0.001, range: 5, xyz: Int16Array.from([n, 0, 0, 0, n, 0]) })))
       client.publish(t.objects, JSON.stringify({ t: Date.now(), frame: 'base_link', objects: [{ label: 'pedestrian', confidence: 0.9, x: 1, y: 0, z: 0.8, yaw: 0, size: [0.5, 0.5, 1.7], shape: 'cylinder' }] }))
@@ -310,9 +351,17 @@ async function startFakeBridge(url: string, robotId = 'snake'): Promise<MqttClie
   await client.subscribeAsync([t.watch, t.command], { qos: 1 })
   client.on('message', (topic, payload, packet) => {
     const m = JSON.parse(payload.toString())
-    if (topic === t.watch) watchedUntil = Date.now() + 6000
+    if (topic === t.watch) {
+      watchedUntil = Date.now() + 6000
+      images = m.images ?? []
+    }
     if (topic === t.command && !packet.retain) {
       const type = m.command?.type
+      if (type === 'list_images') {
+        const reply = old ? { ok: false, message: 'Unknown command "list_images"' } : { ok: true, topics: [{ topic: '/cam/color', type: 'raw' }, { topic: '/cam/color/compressed', type: 'compressed' }] }
+        client.publish(m.reply_to, JSON.stringify({ id: m.id, ...reply }), { qos: 1 })
+        return
+      }
       const ok = !(type === 'run' && mode === 'estop')
       if (ok) mode = type === 'estop' ? 'estop' : type === 'home' ? 'homing' : type === 'run' ? 'running' : 'idle'
       client.publish(m.reply_to, JSON.stringify({ id: m.id, ok, ...(ok ? {} : { message: 'E-stop is latched. Home the robot first.' }) }), { qos: 1 })
@@ -321,7 +370,7 @@ async function startFakeBridge(url: string, robotId = 'snake'): Promise<MqttClie
   await client.publishAsync(t.info, JSON.stringify({ name: 'Fake snake', joint_names: ['j1', 'j2'], joint_limits: [[-45, 45]], rate_hz: 50 }), { qos: 1, retain: true })
   await client.publishAsync(t.status, JSON.stringify({ online: true, t: Date.now() }), { qos: 1, retain: true })
   await client.publishAsync(t.state, JSON.stringify({ mode: 'idle', battery: 80, t: Date.now() }), { qos: 1, retain: true })
-  return Object.assign(client, { kill: () => client.stream.destroy() })
+  return Object.assign(client, { kill: () => client.stream.destroy(), images: () => images })
 }
 
 /** A BrokerConnection wired to one MqttRobotDriver, the way the RobotManager wires them. */
@@ -353,6 +402,7 @@ function connectApp(url: string, password?: string, models?: ModelStore) {
     telemetry: (robotId, payload) => robots.get(robotId)?.handleTelemetry(payload),
     cloud: (robotId, payload) => robots.get(robotId)?.handleCloud(payload),
     objects: (robotId, payload) => robots.get(robotId)?.handleObjects(payload),
+    image: (robotId, rosTopic, payload) => robots.get(robotId)?.handleImage(rosTopic, payload),
     modelManifest: (robotId, payload) => void robots.get(robotId)?.handleModelManifest(payload),
   }
   broker = new BrokerConnection(
@@ -407,6 +457,63 @@ describe('MQTT link (app <-> broker <-> bridge)', () => {
     const seen = [clouds.length, objects.length]
     await new Promise((r) => setTimeout(r, 200))
     expect([clouds.length, objects.length]).toEqual(seen)
+  })
+
+  it('lists image topics and streams the chosen ones', async () => {
+    const tb = await startBroker()
+    cleanups.push(() => tb.close())
+    const bridge = await startFakeBridge(tb.url)
+    cleanups.push(() => bridge.endAsync(true))
+    const app = connectApp(tb.url)
+    cleanups.push(() => app.broker.stop())
+    await expect.poll(() => app.robots.get('snake')?.descriptor.online, { timeout: 3000 }).toBe(true)
+    const robot = app.robots.get('snake')!
+    let frames: ImageFrame[] = []
+    robot.onImage((f) => frames.push(f))
+    const seen = () => [...new Set(frames.map((f) => f.topic))].sort()
+
+    expect(await robot.imageTopics()).toMatchObject({ ok: false, topics: [] }) // not connected
+    robot.watchImages(['/cam/color']) // chosen before connecting: counts from then on
+    await robot.connect()
+    expect(await robot.imageTopics()).toEqual({
+      ok: true,
+      topics: [{ topic: '/cam/color', type: 'raw' }, { topic: '/cam/color/compressed', type: 'compressed' }],
+    })
+    await expect.poll(() => frames.length, { timeout: 2000 }).toBeGreaterThan(2)
+    expect(frames[0]).toMatchObject({ robotId: 'mqtt:b1:snake', topic: '/cam/color', width: 4, height: 2, mime: 'image/jpeg' })
+    expect(new TextDecoder().decode(frames[0].data)).toBe('/cam/color')
+
+    // Another topic instead, at once and not with the next heartbeat.
+    robot.watchImages(['/cam/depth'])
+    await expect.poll(() => bridge.images(), { timeout: 1000 }).toEqual(['/cam/depth'])
+    frames = []
+    await expect.poll(seen, { timeout: 1000 }).toEqual(['/cam/depth'])
+
+    robot.watchImages([])
+    await expect.poll(() => bridge.images(), { timeout: 1000 }).toEqual([])
+    frames = []
+    await new Promise((r) => setTimeout(r, 200))
+    expect(frames).toEqual([])
+
+    // A reconnect picks the choice up again.
+    robot.watchImages(['/cam/color'])
+    await robot.disconnect()
+    await robot.connect()
+    frames = []
+    await expect.poll(seen, { timeout: 1000 }).toEqual(['/cam/color'])
+  })
+
+  it('tells when the bridge is too old for images', async () => {
+    const tb = await startBroker()
+    cleanups.push(() => tb.close())
+    const bridge = await startFakeBridge(tb.url, 'snake', true)
+    cleanups.push(() => bridge.endAsync(true))
+    const app = connectApp(tb.url)
+    cleanups.push(() => app.broker.stop())
+    await expect.poll(() => app.robots.get('snake')?.descriptor.online, { timeout: 3000 }).toBe(true)
+    const robot = app.robots.get('snake')!
+    await robot.connect()
+    expect(await robot.imageTopics()).toMatchObject({ ok: false, unsupported: true })
   })
 
   it('downloads the 3D model once, follows changes and survives a broken one', async () => {

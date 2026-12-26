@@ -1,158 +1,165 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { CameraDialog } from '@/components/CameraDialog'
-import { FullscreenIcon, ReloadIcon } from '@/components/icons'
-import { StreamView, type StreamState } from '@/components/StreamView'
-import { Button, Card, cx } from '@/components/ui'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ImageTopicsResult } from '@shared/ipc'
+import { FullscreenIcon, ReloadIcon, RotateIcon, SaveIcon } from '@/components/icons'
+import { ImageView, NO_IMAGE, type ImageState } from '@/components/ImageView'
+import { Select } from '@/components/Select'
+import { Card, cx } from '@/components/ui'
 import { useI18n } from '@/i18n'
-import { useCameras, type Camera } from '@/state/cameras'
+import { useVideoView } from '@/state/videoView'
+
+const PHASE_DOT: Record<ImageState['phase'], string> = {
+  waiting: 'bg-warn animate-pulse',
+  live: 'bg-ok',
+  stale: 'bg-warn',
+  error: 'bg-danger',
+}
 
 /**
- * Camera streams of one robot, shown on its page above the joint charts. Cameras are configured
- * per robot on this computer.
+ * The robot's ROS image topics, after rqt_image_view: pick one from the list, scan for them again,
+ * turn the picture, save it. Remount it (change its `key`) for another robot.
  */
-export function VideoPanel({ robotId, robotName }: { robotId: string; robotName: string }) {
+export function VideoPanel({ robotId, online }: { robotId: string; online: boolean }) {
   const { t } = useI18n()
-  const { cameras, upsert, remove } = useCameras(robotId)
-  const [editing, setEditing] = useState<Camera | 'new'>()
-
   return (
-    <Card
-      title={
-        <span>
-          {t('nav.video')}
-          <span className='ml-2 font-normal normal-case tracking-normal text-ink-600'>
-            {t('video.count', { count: cameras.length })}
-          </span>
-        </span>
-      }
-      actions={
-        cameras.length > 0 && (
-          <Button variant='ghost' className='px-2 py-1 text-xs' onClick={() => setEditing('new')}>
-            {t('video.add')}
-          </Button>
-        )
-      }
-    >
-      {cameras.length === 0 ? (
-        <div className='flex flex-col items-center justify-center gap-3 py-6 text-center'>
-          <div className='text-sm font-semibold text-ink-200'>{t('video.empty.title')}</div>
-          <p className='max-w-md text-sm text-ink-400'>{t('video.empty.body')}</p>
-          <div className='flex gap-2'>
-            <Button
-              variant='ghost'
-              onClick={() => upsert({ id: crypto.randomUUID(), name: t('video.kind.test'), kind: 'test', url: '' })}
-            >
-              {t('video.addTest')}
-            </Button>
-            <Button variant='primary' onClick={() => setEditing('new')}>
-              {t('video.add')}
-            </Button>
-          </div>
-        </div>
+    <Card title={t('nav.video')}>
+      {online ? (
+        <ImageTopicView robotId={robotId} />
       ) : (
-        <div className={cx('grid gap-4', cameras.length > 1 && 'xl:grid-cols-2')}>
-          {cameras.map((c) => (
-            <CameraTile
-              key={c.id}
-              camera={c}
-              robotName={robotName}
-              onEdit={() => setEditing(c)}
-              onRemove={() => {
-                if (window.confirm(t('video.removeConfirm', { name: c.name }))) remove(c.id)
-              }}
-            />
-          ))}
-        </div>
+        <div className='grid h-52 place-items-center text-sm text-ink-400'>{t('video.connect')}</div>
       )}
-
-      <CameraDialog
-        open={editing !== undefined}
-        camera={editing === 'new' ? undefined : editing}
-        robotName={robotName}
-        onSave={upsert}
-        onClose={() => setEditing(undefined)}
-      />
     </Card>
   )
 }
 
-const PHASE_DOT: Record<StreamState['phase'], string> = {
-  connecting: 'bg-warn animate-pulse',
-  live: 'bg-ok',
-  error: 'bg-danger',
-}
-
-function CameraTile({
-  camera,
-  robotName,
-  onEdit,
-  onRemove,
-}: {
-  camera: Camera
-  robotName: string
-  onEdit(): void
-  onRemove(): void
-}) {
+function ImageTopicView({ robotId }: { robotId: string }) {
   const { t } = useI18n()
-  const [state, setState] = useState<StreamState>({ phase: 'connecting' })
-  // Bumping the key remounts the player, which reconnects it.
-  const [attempt, setAttempt] = useState(0)
+  const [{ topic, turns }, change] = useVideoView(robotId)
+  const [found, setFound] = useState<ImageTopicsResult>()
+  const [scanning, setScanning] = useState(false)
+  const [state, setState] = useState<ImageState>(NO_IMAGE)
   const frame = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+
+  const scan = useCallback(async () => {
+    setScanning(true)
+    try {
+      setFound(await window.amphix.robot.imageTopics(robotId))
+    } catch (err) {
+      setFound({ ok: false, topics: [], message: (err as Error).message })
+    } finally {
+      setScanning(false)
+    }
+  }, [robotId])
+  useEffect(() => void scan(), [scan])
+
+  // Like rqt, keep showing the chosen topic when a scan does not find it: it may come back.
+  const names = found?.topics.map((entry) => entry.topic) ?? []
+  const missing = !!topic && !!found?.ok && !names.includes(topic)
+  const options = [
+    { value: '', label: t('video.none') },
+    ...names.map((name) => ({ value: name })),
+    ...(topic && !names.includes(topic) ? [{ value: topic, label: missing ? t('video.missing', { topic }) : topic }] : []),
+  ]
+  const hasPicture = !!topic && state.width > 0
 
   const fullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen()
     else void frame.current?.requestFullscreen()
   }
+  const save = () =>
+    canvas.current?.toBlob((blob) => {
+      if (!blob) return
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      const time = new Date().toISOString().replace(/[:.]/g, '-')
+      link.download = `${topic.slice(1).replaceAll('/', '_')}_${time}.png`
+      link.click()
+      URL.revokeObjectURL(url)
+    })
 
   return (
-    <section className='overflow-hidden rounded-xl border border-ink-700 bg-ink-900'>
-      <header className='flex items-center gap-3 border-b border-ink-800 px-4 py-2'>
-        <span className={cx('h-2 w-2 shrink-0 rounded-full', PHASE_DOT[state.phase])} title={t(`video.phase.${state.phase}`)} />
-        <h2 className='min-w-0 truncate text-sm font-semibold'>{camera.name}</h2>
-        <span className='rounded bg-ink-800 px-1.5 py-0.5 font-mono text-[11px] text-ink-400'>{camera.kind}</span>
-        <span className='min-w-0 flex-1 truncate font-mono text-[11px] text-ink-600' title={camera.url}>
-          {camera.url}
-        </span>
-        <div className='flex shrink-0 items-center gap-1'>
-          <IconButton label={t('video.reload')} onClick={() => setAttempt((n) => n + 1)}>
+    <div className='flex flex-col gap-3'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Select
+          value={topic}
+          options={options}
+          onChange={(value) => {
+            setState(NO_IMAGE)
+            change({ topic: value })
+          }}
+          className='min-w-0 max-w-full flex-1 basis-64 rounded-lg border border-ink-700 bg-ink-850 px-3 py-1.5 font-mono text-xs'
+          listClassName='font-mono text-xs'
+          aria-label={t('video.topic')}
+        />
+        <IconButton label={scanning ? t('video.scanning') : t('video.refresh')} disabled={scanning} onClick={() => void scan()}>
+          <span className={cx(scanning && 'animate-spin')}>
             <ReloadIcon />
-          </IconButton>
-          <IconButton label={t('video.fullscreen')} onClick={fullscreen}>
-            <FullscreenIcon />
-          </IconButton>
-          <Button variant='ghost' className='px-2 py-1 text-xs' onClick={onEdit}>
-            {t('video.edit')}
-          </Button>
-          <Button variant='ghost' className='px-2 py-1 text-xs' onClick={onRemove}>
-            {t('video.remove')}
-          </Button>
-        </div>
-      </header>
-      <div ref={frame} className='relative aspect-video bg-black'>
-        <StreamView key={attempt} camera={camera} label={`${robotName} · ${camera.name}`} onState={setState} />
-        {state.phase !== 'live' && (
-          <div className='pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/60 text-center'>
-            <span className={cx('text-sm font-semibold', state.phase === 'error' ? 'text-danger' : 'text-ink-200')}>
-              {t(`video.phase.${state.phase}`)}
-            </span>
-            {state.phase === 'error' && state.message && (
-              <span className='max-w-[80%] font-mono text-xs text-ink-400'>{state.message}</span>
-            )}
-          </div>
-        )}
+          </span>
+        </IconButton>
+        <IconButton label={t('video.rotate')} disabled={!topic} onClick={() => change({ turns: (turns + 1) % 4 })}>
+          <RotateIcon />
+        </IconButton>
+        <IconButton label={t('video.save')} disabled={!hasPicture} onClick={save}>
+          <SaveIcon />
+        </IconButton>
+        <IconButton label={t('video.fullscreen')} disabled={!topic} onClick={fullscreen}>
+          <FullscreenIcon />
+        </IconButton>
       </div>
-    </section>
+
+      {found && !found.ok && (
+        <p className='text-xs text-warn'>
+          {found.unsupported ? t('video.unsupported') : t('video.scanFailed', { message: found.message })}
+        </p>
+      )}
+      {found?.ok && names.length === 0 && <p className='text-xs text-ink-400'>{t('video.noTopics')}</p>}
+
+      {topic ? (
+        <div ref={frame} className='relative h-[28rem] overflow-hidden rounded-lg border border-ink-800 bg-black'>
+          <ImageView canvas={canvas} robotId={robotId} topic={topic} turns={turns} onState={setState} />
+          <div className='absolute top-2 left-2 flex max-w-[calc(100%-1rem)] items-center gap-2 rounded-md bg-black/60 px-2 py-1 font-mono text-[11px] text-ink-200'>
+            <span className={cx('h-2 w-2 shrink-0 rounded-full', PHASE_DOT[state.phase])} />
+            <span className='truncate'>
+              {state.phase === 'live' && hasPicture
+                ? `${state.width}×${state.height} · ${state.encoding} · ${state.fps.toFixed(1)} fps`
+                : t(`video.phase.${state.phase}`)}
+            </span>
+          </div>
+          {state.phase === 'error' && state.message && (
+            <div className='absolute inset-0 grid place-items-center bg-black/60 p-6 text-center font-mono text-xs text-danger'>
+              {state.message}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className='grid h-52 place-items-center rounded-lg border border-dashed border-ink-700 text-sm text-ink-400'>
+          {t('video.choose')}
+        </div>
+      )}
+    </div>
   )
 }
 
-function IconButton({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
+function IconButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string
+  disabled?: boolean
+  onClick(): void
+  children: ReactNode
+}) {
   return (
     <button
       type='button'
       onClick={onClick}
+      disabled={disabled}
       title={label}
       aria-label={label}
-      className='rounded-md p-1.5 text-ink-400 transition hover:bg-ink-800 hover:text-ink-50'
+      className='rounded-lg border border-ink-700 bg-ink-850 p-2 text-ink-200 transition hover:border-ink-400 disabled:cursor-not-allowed disabled:opacity-40'
     >
       {children}
     </button>

@@ -43,6 +43,22 @@ export const ReloadIcon = () => (
   </Icon>
 )
 
+/** A page corner turning clockwise. */
+export const RotateIcon = () => (
+  <Icon width={15} height={15}>
+    <rect x='4' y='11' width='10' height='9' rx='1.5' />
+    <path d='M9 6h6a4 4 0 0 1 4 4v3' />
+    <path d='M16 11l3 3 3-3' />
+  </Icon>
+)
+
+/** An arrow into a tray. */
+export const SaveIcon = () => (
+  <Icon width={15} height={15}>
+    <path d='M12 4v11M7 10l5 5 5-5M4 20h16' />
+  </Icon>
+)
+
 export const FullscreenIcon = () => (
   <Icon width={15} height={15}>
     <path d='M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5' />

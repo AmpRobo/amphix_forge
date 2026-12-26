@@ -77,6 +77,7 @@ amphix_forge/
 │       ├── mqttRobot.ts      MqttRobotDriver: a robot announced on a broker
 │       ├── discovery.ts      UDP broadcast scan: which broker each LAN robot uses
 │       ├── modelStore.ts     Disk cache of the robots' 3D models (unit tested)
+│       ├── simCamera.ts      Test-pattern image topics of the simulated robot (unit tested)
 │       ├── bridgeProtocol.ts MQTT topic layout and payloads (unit tested)
 │       └── simulation.ts     Pure 6-DOF arm simulation (unit tested)
 ├── electron/                 Desktop host
@@ -168,17 +169,37 @@ version the MQTT connection and the LAN scan run on the server's machine.
 | `state` (retained) | Last known mode / battery, shown in the robot list |
 | `telemetry` + `watch` | Dashboard stream, only while connected |
 | `cloud`, `objects` | 3D environment: point cloud and recognised objects, only while connected |
+| `image/<ROS topic>` | Video: frames of the chosen image topic, only while it is shown |
 | `model/manifest`, `model/blob/<sha256>/<part>` (retained) | 3D environment: the robot's URDF and meshes, downloaded once |
-| `command` → `result/<client>` | Home / Run / Stop / E-STOP and the bridge's reply |
+| `command` → `result/<client>` | Home / Run / Stop / E-STOP and the bridge's reply; also the list of image topics |
 
 | Dashboard | ROS 2 source (bridge defaults) |
 | --- | --- |
 | Joints, limits | `/control/joint_states` (`sensor_msgs/JointState`), limits from `/robot_description` |
 | Robot in the 3D environment | URDF from `/robot_description` with its visual meshes, posed by the joints above |
+| Video | Any `sensor_msgs/Image` or `sensor_msgs/CompressedImage` topic, see below |
 | Battery | `/battery_state` (`sensor_msgs/BatteryState`) |
 | Temperature | `sensor_msgs/Temperature` topic if configured, else the robot's CPU temperature |
 | Mode | `/amphix_forge/mode` (`std_msgs/String`) if published, else tracked from commands |
 | Home / Run / Stop / E-STOP | published on `/amphix_forge/command` (`std_msgs/String`) and `/amphix_forge/estop` (`std_msgs/Bool`) |
+
+### Camera images
+
+The **Video** panel on a robot's page works like ROS's `rqt_image_view`. The list holds the image
+topics that somebody publishes on the robot (cameras, depth, debug pictures); the button next to it
+scans for them again. Pick one to see it, turn it by 90°, save the current picture as PNG, or view
+it full screen. The app remembers topic and rotation per robot.
+
+- Only the topic on screen is sent: the bridge subscribes to it when a viewer picks it and stops when
+  the last one leaves.
+- Raw images arrive as JPEG, by default at up to 10 Hz and 1280 px wide. Rate, size and quality are
+  parameters of the bridge (`image_rate`, `image_max_width`, `image_quality`). `CompressedImage`
+  topics are passed on as they are.
+- Depth images (`16UC1`, `32FC1`) run from black (near) to white (far), points without depth are
+  black. The range follows each image unless the bridge's `image_depth_max` fixes it.
+- The simulated arm has two test-pattern topics to try the panel without ROS.
+
+It needs an `amphix_forge_bridge` that can send images; the panel says so when the robot's is older.
 
 ### The robot in the 3D environment
 

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  IMAGE_WATCH_PERIOD_MS,
   IpcChannel,
   type BrokerAddResult,
   type BrokerConfig,
@@ -9,6 +10,7 @@ import {
   type CommandResult,
   type ConnectionState,
   type DiscoveredRobot,
+  type ImageTopicsResult,
   type RobotCommand,
   type RobotDescriptor,
   type RobotLastState,
@@ -17,7 +19,7 @@ import {
 } from '../../shared/ipc'
 import { broadcast } from '../events'
 import { createLogger } from '../logger'
-import { DEFAULT_TOPIC_PREFIX, isValidPrefix, normalizeBrokerUrl } from './bridgeProtocol'
+import { DEFAULT_TOPIC_PREFIX, isRosTopic, isValidPrefix, normalizeBrokerUrl } from './bridgeProtocol'
 import { discoverBridges } from './discovery'
 import { SimulatedArmDriver, type RobotDriver } from './drivers'
 import { ModelStore } from './modelStore'
@@ -53,6 +55,8 @@ class RobotManager {
   /** Last connection status of each registered robot, keyed by robot id. */
   private status = new Map<string, RobotStatus>()
   private brokers = new Map<string, BrokerEntry>()
+  /** Who looks at which image topic, by viewer id. Forgotten unless renewed: a closed browser tab says nothing. */
+  private imageViewers = new Map<string, { robotId: string; topic: string; expiry: NodeJS.Timeout }>()
   private storePath: string | null = null
   private models: ModelStore | undefined
   private listTimer: NodeJS.Timeout | null = null
@@ -65,6 +69,7 @@ class RobotManager {
     driver.onTelemetry((frame) => broadcast(IpcChannel.TelemetryFrame, frame))
     driver.onPointCloud?.((frame) => broadcast(IpcChannel.PointCloudFrame, frame))
     driver.onObjects?.((frame) => broadcast(IpcChannel.ObjectsFrame, frame))
+    driver.onImage?.((frame) => broadcast(IpcChannel.ImageFrame, frame))
     driver.onDescriptorChanged?.(() => {
       if (this.drivers.get(id) === driver) this.listChanged()
     })
@@ -161,6 +166,28 @@ class RobotManager {
   /** A robot's 3D model; `undefined` when it has none (`descriptor.modelRev` is unset). */
   async getModel(robotId: string): Promise<RobotModel | undefined> {
     return this.drivers.get(robotId)?.getModel?.()
+  }
+
+  async imageTopics(robotId: string): Promise<ImageTopicsResult> {
+    const driver = this.drivers.get(robotId)
+    if (!driver) return { ok: false, topics: [], message: `Unknown robot "${robotId}"` }
+    return (await driver.imageTopics?.()) ?? { ok: true, topics: [] }
+  }
+
+  /** `viewerId` looks at this image topic for the next 3 watch periods, or at none. */
+  watchImage(viewerId: string, robotId: string, topic?: string) {
+    const before = this.imageViewers.get(viewerId)
+    clearTimeout(before?.expiry)
+    this.imageViewers.delete(viewerId)
+    // The name becomes part of an MQTT subscription.
+    if (isRosTopic(topic)) {
+      const expiry = setTimeout(() => this.watchImage(viewerId, robotId), 3 * IMAGE_WATCH_PERIOD_MS)
+      this.imageViewers.set(viewerId, { robotId, topic, expiry })
+    }
+    for (const id of new Set([before?.robotId ?? robotId, robotId])) {
+      const topics = [...this.imageViewers.values()].filter((v) => v.robotId === id).map((v) => v.topic)
+      this.drivers.get(id)?.watchImages?.([...new Set(topics)])
+    }
   }
 
   async disconnectAll() {
@@ -322,6 +349,7 @@ class RobotManager {
       telemetry: (robotId, payload) => entry.robots.get(robotId)?.handleTelemetry(payload),
       cloud: (robotId, payload) => entry.robots.get(robotId)?.handleCloud(payload),
       objects: (robotId, payload) => entry.robots.get(robotId)?.handleObjects(payload),
+      image: (robotId, rosTopic, payload) => entry.robots.get(robotId)?.handleImage(rosTopic, payload),
       modelManifest: (robotId, payload) => void entry.robots.get(robotId)?.handleModelManifest(payload),
     })
     this.brokers.set(settings.id, entry)

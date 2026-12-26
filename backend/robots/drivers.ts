@@ -1,5 +1,6 @@
-import type { CommandResult, ObjectsFrame, PointCloudFrame, RobotCommand, RobotDescriptor, RobotModel, TelemetryFrame } from '../../shared/ipc'
-import { decodeCloud, encodeCloud, parseObjects } from './bridgeProtocol'
+import type { CommandResult, ImageFrame, ImageTopicsResult, ObjectsFrame, PointCloudFrame, RobotCommand, RobotDescriptor, RobotModel, TelemetryFrame } from '../../shared/ipc'
+import { decodeCloud, decodeImage, encodeCloud, encodeImage, parseObjects } from './bridgeProtocol'
+import { SIM_IMAGE_TOPICS, simulatedImage } from './simCamera'
 import { simulatedCloud, simulatedObjects } from './simScene'
 import { applyCommand, createSimState, stepSimulation, type SimState } from './simulation'
 
@@ -18,6 +19,12 @@ export interface RobotDriver {
   onPointCloud?(listener: (frame: PointCloudFrame) => void): void
   /** Optional: register the recognised-objects sink. Called once by the RobotManager. */
   onObjects?(listener: (frame: ObjectsFrame) => void): void
+  /** Optional: the ROS image topics the connected robot has right now. */
+  imageTopics?(): Promise<ImageTopicsResult>
+  /** Optional: the image topics to send from now on, also across reconnects. */
+  watchImages?(rosTopics: readonly string[]): void
+  /** Optional: register the sink for watched image topics. Called once by the RobotManager. */
+  onImage?(listener: (frame: ImageFrame) => void): void
   /** Optional: the 3D model `descriptor.modelRev` names, for robots that send one. */
   getModel?(): Promise<RobotModel | undefined>
   /** Optional: `descriptor` changed (the robot reported its name or joints). */
@@ -27,7 +34,7 @@ export interface RobotDriver {
 }
 
 const TELEMETRY_HZ = 20
-/** The fake 3D sensor sends a cloud every this many telemetry frames (10 Hz). */
+/** The fake 3D sensor and cameras send every this many telemetry frames (10 Hz). */
 const CLOUD_EVERY = 2
 
 export class SimulatedArmDriver implements RobotDriver {
@@ -36,6 +43,8 @@ export class SimulatedArmDriver implements RobotDriver {
   private listener: ((frame: TelemetryFrame) => void) | null = null
   private cloudListener: ((frame: PointCloudFrame) => void) | null = null
   private objectsListener: ((frame: ObjectsFrame) => void) | null = null
+  private imageListener: ((frame: ImageFrame) => void) | null = null
+  private images: readonly string[] = []
 
   constructor(readonly descriptor: RobotDescriptor) {}
 
@@ -54,6 +63,11 @@ export class SimulatedArmDriver implements RobotDriver {
         if (cloud) this.cloudListener?.(cloud)
         const objects = this.objectsListener && parseObjects(this.descriptor.id, JSON.parse(JSON.stringify(simulatedObjects(now))))
         if (objects) this.objectsListener?.(objects)
+        for (const topic of this.images) {
+          const image = simulatedImage(topic, now)
+          const frame = image && decodeImage(this.descriptor.id, topic, encodeImage(image))
+          if (frame) this.imageListener?.(frame)
+        }
       }
       this.listener?.({
         robotId: this.descriptor.id,
@@ -88,5 +102,18 @@ export class SimulatedArmDriver implements RobotDriver {
 
   onObjects(listener: (frame: ObjectsFrame) => void) {
     this.objectsListener = listener
+  }
+
+  async imageTopics(): Promise<ImageTopicsResult> {
+    if (!this.timer) return { ok: false, topics: [], message: 'Robot is not connected.' }
+    return { ok: true, topics: SIM_IMAGE_TOPICS.map((topic) => ({ topic, type: 'raw' })) }
+  }
+
+  watchImages(rosTopics: readonly string[]) {
+    this.images = rosTopics
+  }
+
+  onImage(listener: (frame: ImageFrame) => void) {
+    this.imageListener = listener
   }
 }

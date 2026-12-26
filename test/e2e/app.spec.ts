@@ -56,6 +56,34 @@ test('connects to the simulated arm and streams telemetry', async () => {
   await page.waitForTimeout(3_000) // let the chart fill for the screenshot
 })
 
+test('shows an image topic of the simulated arm', async () => {
+  await expect(page.getByText('Choose an image topic above.')).toBeVisible()
+  await choose('Image topic', '/sim_camera/color/image_raw')
+  await expect(page.getByText(/320×240 · rgb8 · \d+\.\d fps/)).toBeVisible({ timeout: 5_000 })
+
+  // The colour bars: gray on the left, blue on the right; turned by 90°, gray at the top.
+  const corner = (x: number, y: number) =>
+    page.evaluate(([px, py]) => {
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas.object-contain')!
+      const at = [Math.floor(px * (canvas.width - 1)), Math.floor(py * (canvas.height - 1))]
+      return [canvas.width, canvas.height, ...canvas.getContext('2d')!.getImageData(at[0], at[1], 1, 1).data.slice(0, 3)]
+    }, [x, y])
+  expect(await corner(0, 0)).toEqual([320, 240, 192, 192, 192])
+  expect(await corner(1, 0)).toEqual([320, 240, 0, 0, 192])
+  await page.getByRole('button', { name: 'Rotate 90°' }).click()
+  await expect.poll(() => corner(1, 0)).toEqual([240, 320, 192, 192, 192])
+  expect(await corner(1, 1)).toEqual([240, 320, 0, 0, 192])
+
+  // Scanning again keeps the choice; so does coming back to the page.
+  await page.getByRole('button', { name: 'Scan for image topics' }).click()
+  await expect(page.getByRole('combobox', { name: 'Image topic' })).toHaveText('/sim_camera/color/image_raw')
+  await page.getByRole('button', { name: 'Logs' }).click()
+  await page.getByRole('button', { name: 'Robots', exact: true }).click()
+  await expect(page.getByText(/320×240 · rgb8/)).toBeVisible({ timeout: 5_000 })
+  await choose('Image topic', '— off —')
+  await expect(page.getByText('Choose an image topic above.')).toBeVisible()
+})
+
 test('runs a provision script and streams its output', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amphix-provision-'))
   fs.writeFileSync(path.join(dir, '10-hello.sh'), 'echo "hello from $(basename "$0")"\necho oops >&2\n')

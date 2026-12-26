@@ -1,5 +1,7 @@
 import type {
   CommandResult,
+  ImageFrame,
+  ImageTopicsResult,
   ObjectsFrame,
   PointCloudFrame,
   RobotCommand,
@@ -9,7 +11,7 @@ import type {
   TelemetryFrame,
 } from '../../shared/ipc'
 import { createLogger } from '../logger'
-import { decodeCloud, mergeDescriptor, parseModelManifest, parseObjects, telemetryToFrame, type ModelManifest } from './bridgeProtocol'
+import { decodeCloud, decodeImage, mergeDescriptor, parseModelManifest, parseObjects, telemetryToFrame, type ModelManifest } from './bridgeProtocol'
 import type { RobotDriver } from './drivers'
 import type { ModelStore } from './modelStore'
 import type { BrokerConnection } from './mqttBroker'
@@ -34,6 +36,8 @@ export class MqttRobotDriver implements RobotDriver {
   private telemetryListener: ((frame: TelemetryFrame) => void) | null = null
   private cloudListener: ((frame: PointCloudFrame) => void) | null = null
   private objectsListener: ((frame: ObjectsFrame) => void) | null = null
+  private imageListener: ((frame: ImageFrame) => void) | null = null
+  private images: readonly string[] = []
   private descriptorListener: (() => void) | null = null
   private linkLostListener: ((message: string) => void) | null = null
   /** The model `descriptor.modelRev` names: complete in the store. */
@@ -75,6 +79,7 @@ export class MqttRobotDriver implements RobotDriver {
     })
     this.streaming = true
     this.armSilenceTimer()
+    this.broker.watchImages(this.robotId, this.images)
   }
 
   async disconnect() {
@@ -97,6 +102,20 @@ export class MqttRobotDriver implements RobotDriver {
 
   onObjects(listener: (frame: ObjectsFrame) => void) {
     this.objectsListener = listener
+  }
+
+  async imageTopics(): Promise<ImageTopicsResult> {
+    if (!this.streaming) return { ok: false, topics: [], message: 'Robot is not connected.' }
+    return this.broker.listImages(this.robotId)
+  }
+
+  watchImages(rosTopics: readonly string[]) {
+    this.images = rosTopics
+    if (this.streaming) this.broker.watchImages(this.robotId, rosTopics)
+  }
+
+  onImage(listener: (frame: ImageFrame) => void) {
+    this.imageListener = listener
   }
 
   onDescriptorChanged(listener: () => void) {
@@ -154,6 +173,13 @@ export class MqttRobotDriver implements RobotDriver {
     if (!this.streaming) return
     const frame = parseObjects(this.current.id, payload)
     if (frame) this.objectsListener?.(frame)
+  }
+
+  /** An `image` payload of a topic asked for with `watchImages`. */
+  handleImage(rosTopic: string, payload: Uint8Array) {
+    if (!this.streaming) return
+    const frame = decodeImage(this.current.id, rosTopic, payload)
+    if (frame) this.imageListener?.(frame)
   }
 
   /** `model/manifest`: comes on every connect and when the robot's model changes; `undefined` = withdrawn. */

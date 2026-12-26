@@ -15,6 +15,9 @@
  *   objects     QoS 0             {"t", "frame", "objects": [{"id"?, "label", "confidence", "x", "y", "z",
  *                                 "yaw", "size": [l, w, h], "shape", "speed"?}]}: recognised objects in the
  *                                 robot's base frame, nearest first; only while watched, optional
+ *   image/<ROS topic>
+ *               QoS 1             binary frames of a ROS image topic (see `encodeImage`), e.g.
+ *                                 image/camera/color/image_raw; only while a `watch` names it
  *   model/manifest
  *               retained, QoS 1   the robot's 3D model: {"v", "rev", "frame", "urdf": <sha256>,
  *                                 "files": [{"uri", "sha256"}], "blobs": [{"sha256", "size", "gzip", "parts"}],
@@ -22,14 +25,18 @@
  *   model/blob/<sha256>/<part>
  *               retained, QoS 1   URDF, meshes, materials and textures: gzip, cut into `parts` messages,
  *                                 named by the SHA-256 of the uncompressed bytes
- *   watch       QoS 0             {"client"}: a viewer heartbeat, every WATCH_PERIOD_MS
+ *   watch       QoS 0             {"client", "images": [ROS topic]}: a viewer heartbeat, every
+ *                                 WATCH_PERIOD_MS and at once when `images` changes
  *   command     QoS 1             {"id", "reply_to", "command": {"type"}}; never retained
- *   result/<c>  QoS 1             {"id", "ok", "message"?}: reply for client <c>
+ *   result/<c>  QoS 1             {"id", "ok", "message"?}: reply for client <c>; to the command
+ *                                 `list_images` also "topics": [{"topic", "type": "raw" | "compressed"}]
  */
 import { randomBytes } from 'node:crypto'
 import type {
   DetectedObject,
   DiscoveredRobot,
+  ImageFrame,
+  ImageTopic,
   ObjectsFrame,
   PointCloudFrame,
   RobotDescriptor,
@@ -74,7 +81,7 @@ export function isValidPrefix(prefix: string): boolean {
   return prefix.length > 0 && prefix.length <= 128 && prefix.split('/').every(isTopicLevel)
 }
 
-export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'cloud' | 'objects' | 'model' | 'result'
+export type RobotTopicKind = 'info' | 'status' | 'state' | 'telemetry' | 'cloud' | 'objects' | 'image' | 'model' | 'result'
 
 export function robotTopics(prefix: string, robotId: string) {
   const base = `${prefix}/robots/${robotId}`
@@ -85,6 +92,8 @@ export function robotTopics(prefix: string, robotId: string) {
     telemetry: `${base}/telemetry`,
     cloud: `${base}/cloud`,
     objects: `${base}/objects`,
+    /** `rosTopic` starts with a slash */
+    image: (rosTopic: string) => `${base}/image${rosTopic}`,
     modelManifest: `${base}/model/manifest`,
     modelBlob: (sha256: string) => `${base}/model/blob/${sha256}`,
     watch: `${base}/watch`,
@@ -103,13 +112,13 @@ export function fleetSubscriptions(prefix: string, clientId: string): string[] {
   ]
 }
 
-/** Split `<prefix>/robots/<id>/<kind>[/...]`; `undefined` for anything else. `rest`: the levels after `model`. */
+/** Split `<prefix>/robots/<id>/<kind>[/...]`; `undefined` for anything else. `rest`: the levels after `model` or `image`. */
 export function parseRobotTopic(prefix: string, topic: string): { robotId: string; kind: RobotTopicKind; rest?: string[] } | undefined {
   const head = `${prefix}/robots/`
   if (!topic.startsWith(head)) return undefined
   const [robotId, kind, ...rest] = topic.slice(head.length).split('/')
   if (!robotId || !isTopicLevel(robotId)) return undefined
-  if (kind === 'model') return { robotId, kind, rest }
+  if (kind === 'model' || kind === 'image') return { robotId, kind, rest }
   const kinds: readonly string[] = ['info', 'status', 'state', 'telemetry', 'cloud', 'objects', 'result']
   if (kinds.includes(kind)) {
     return { robotId, kind: kind as RobotTopicKind }
@@ -281,6 +290,89 @@ export function parseObjects(robotId: string, m: Record<string, unknown>): Objec
   if (!Array.isArray(m.objects)) return undefined
   const objects = m.objects.slice(0, MAX_OBJECTS).map(parseObject).filter((o): o is DetectedObject => !!o)
   return { robotId, timestamp: num(m.t) ?? Date.now(), frame: str(m.frame) || 'base_link', objects }
+}
+
+// ------------------------------------------------------------------ images
+
+/*
+ * `image/<ROS topic>` payload, all little-endian:
+ *
+ *   offset  size  field
+ *        0  4     magic "AXIM"
+ *        4  1     version (IMAGE_VERSION)
+ *        5  1     format: 0 = error, 1 = JPEG, 2 = PNG
+ *        6  2     uint16   n: length of the encoding name
+ *        8  8     float64  t: when the bridge received the image, ms since epoch (robot clock)
+ *       16  4     uint32   width of the ROS image, 0 = see the picture
+ *       20  4     uint32   height, likewise
+ *       24  n     encoding of the ROS image, e.g. "rgb8", "16UC1"
+ *   24 + n  ...   the picture as a file; for an error a text (UTF-8)
+ */
+export const IMAGE_VERSION = 1
+export const IMAGE_HEADER_BYTES = 24
+const IMAGE_MAGIC = [0x41, 0x58, 0x49, 0x4d] // "AXIM"
+const IMAGE_FORMATS = ['error', 'image/jpeg', 'image/png'] as const
+
+export interface ImagePayload {
+  /** ms since epoch */
+  t: number
+  format: (typeof IMAGE_FORMATS)[number]
+  width: number
+  height: number
+  encoding: string
+  data: Uint8Array
+}
+
+/** A ROS topic name that can be part of an MQTT topic: `/a/b_c`, no wildcards. */
+export function isRosTopic(name: unknown): name is string {
+  return typeof name === 'string' && name.length <= 256 && /^(\/[A-Za-z0-9_]+)+$/.test(name)
+}
+
+/** Build an `image` payload (the bridge's job; used by tests and the simulator). */
+export function encodeImage({ t, format, width, height, encoding, data }: ImagePayload): Uint8Array {
+  const name = new TextEncoder().encode(encoding)
+  const out = new Uint8Array(IMAGE_HEADER_BYTES + name.length + data.length)
+  const view = new DataView(out.buffer)
+  out.set(IMAGE_MAGIC, 0)
+  view.setUint8(4, IMAGE_VERSION)
+  view.setUint8(5, IMAGE_FORMATS.indexOf(format))
+  view.setUint16(6, name.length, true)
+  view.setFloat64(8, t, true)
+  view.setUint32(16, width, true)
+  view.setUint32(20, height, true)
+  out.set(name, IMAGE_HEADER_BYTES)
+  out.set(data, IMAGE_HEADER_BYTES + name.length)
+  return out
+}
+
+/** An `image` payload as a frame for the UI; `undefined` when malformed. */
+export function decodeImage(robotId: string, topic: string, payload: Uint8Array): ImageFrame | undefined {
+  if (payload.byteLength < IMAGE_HEADER_BYTES || IMAGE_MAGIC.some((b, i) => payload[i] !== b)) return undefined
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+  const format = IMAGE_FORMATS[view.getUint8(5)]
+  const dataAt = IMAGE_HEADER_BYTES + view.getUint16(6, true)
+  if (view.getUint8(4) !== IMAGE_VERSION || !format || payload.byteLength < dataAt) return undefined
+  const t = view.getFloat64(8, true)
+  const text = (from: number, to?: number) => new TextDecoder().decode(payload.subarray(from, to))
+  const frame = {
+    robotId,
+    topic,
+    timestamp: Number.isFinite(t) ? t : Date.now(),
+    width: view.getUint32(16, true),
+    height: view.getUint32(20, true),
+    encoding: text(IMAGE_HEADER_BYTES, dataAt),
+  }
+  if (format === 'error') return { ...frame, mime: 'image/jpeg', data: new Uint8Array(), error: text(dataAt) || 'unknown error' }
+  // A copy of its own, like for clouds.
+  return { ...frame, mime: format, data: Uint8Array.from(payload.subarray(dataAt)) }
+}
+
+/** The `topics` of a `list_images` result; malformed entries are skipped. */
+export function parseImageTopics(m: Record<string, unknown>): ImageTopic[] {
+  if (!Array.isArray(m.topics)) return []
+  return m.topics.flatMap((entry: Record<string, unknown> | null): ImageTopic[] =>
+    isRosTopic(entry?.topic) ? [{ topic: entry.topic, type: entry.type === 'compressed' ? 'compressed' : 'raw' }] : [],
+  )
 }
 
 // ------------------------------------------------------------------ 3D model
