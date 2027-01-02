@@ -175,8 +175,8 @@ version the MQTT connection and the LAN scan run on the server's machine.
 
 | Dashboard | ROS 2 source (bridge defaults) |
 | --- | --- |
-| Joints, limits | `/control/joint_states` (`sensor_msgs/JointState`), limits from `/robot_description` |
-| Robot in the 3D environment | URDF from `/robot_description` with its visual meshes, posed by the joints above |
+| Joints, limits | `/control/joint_states` (`sensor_msgs/JointState`), limits from `/robot/robot_description` |
+| Robot in the 3D environment | URDF from `/robot/robot_description` with its visual meshes, posed by the joints above |
 | Video | Any `sensor_msgs/Image` or `sensor_msgs/CompressedImage` topic, see below |
 | Battery | `/battery_state` (`sensor_msgs/BatteryState`) |
 | Temperature | `sensor_msgs/Temperature` topic if configured, else the robot's CPU temperature |
